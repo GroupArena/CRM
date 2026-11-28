@@ -97,13 +97,21 @@ service cloud.firestore {
     // --- Validation schémas ---
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'entityIds', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'entityIds', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'entityIds', 'active',
+          'passwordUpdatedAt', 'passwordResetRequestedAt', 'passwordResetByUid', 'passwordResetByName',
+          'createdAt', 'updatedAt'
+        ])
         && isValidId(data.uid)
         && isValidString(data.email, 3, 200)
         && isValidString(data.displayName, 1, 120)
         && data.role in ['super_admin', 'entity_admin', 'manager', 'sales', 'reader']
         && isValidStringList(data.entityIds, 10)
         && data.active is bool
+        && (!('passwordUpdatedAt' in data) || isValidString(data.passwordUpdatedAt, 0, 40))
+        && (!('passwordResetRequestedAt' in data) || isValidString(data.passwordResetRequestedAt, 0, 40))
+        && (!('passwordResetByUid' in data) || isValidString(data.passwordResetByUid, 0, 128))
+        && (!('passwordResetByName' in data) || isValidString(data.passwordResetByName, 0, 120))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -745,7 +753,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isSuperAdmin() ||
-          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'passwordUpdatedAt', 'updatedAt']))
         );
       allow delete: if isSuperAdmin() && isValidId(userId);
     }

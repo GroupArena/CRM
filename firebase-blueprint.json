@@ -11,6 +11,10 @@
         "role": { "type": "string", "enum": ["super_admin", "entity_admin", "manager", "sales", "reader"] },
         "entityIds": { "type": "array", "description": "Liste des identifiants d'entités autorisées (max 10)." },
         "active": { "type": "boolean" },
+        "passwordUpdatedAt": { "type": "string", "maxLength": 40 },
+        "passwordResetRequestedAt": { "type": "string", "maxLength": 40 },
+        "passwordResetByUid": { "type": "string", "maxLength": 128 },
+        "passwordResetByName": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

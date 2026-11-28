@@ -1,11 +1,15 @@
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
   getAuth,
   GoogleAuthProvider,
+  reauthenticateWithCredential,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
+  updatePassword,
   updateProfile,
   type Auth,
 } from 'firebase/auth';
@@ -242,4 +246,32 @@ export async function createAuthUserAsAdmin(
   } finally {
     await deleteApp(secondaryApp);
   }
+}
+
+export async function sendUserPasswordResetEmail(email: string): Promise<void> {
+  if (!isFirebaseConfigured || !auth) {
+    throw new Error('Firebase Auth non configuré.');
+  }
+  const cleanEmail = email.trim();
+  if (!cleanEmail) {
+    throw new Error('Adresse email utilisateur manquante.');
+  }
+  auth.languageCode = 'fr';
+  await sendPasswordResetEmail(auth, cleanEmail);
+}
+
+export async function changeCurrentUserPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  if (!isFirebaseConfigured || !auth || !auth.currentUser) {
+    throw new Error('Aucune session Firebase active.');
+  }
+  const userEmail = auth.currentUser.email;
+  if (!userEmail) {
+    throw new Error('Votre compte ne dispose pas d’une adresse email associée.');
+  }
+  const credential = EmailAuthProvider.credential(userEmail, currentPassword);
+  await reauthenticateWithCredential(auth.currentUser, credential);
+  await updatePassword(auth.currentUser, newPassword);
 }

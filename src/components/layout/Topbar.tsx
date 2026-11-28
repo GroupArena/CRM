@@ -8,10 +8,16 @@ import { BrandLogo } from '../ui/BrandLogo';
 import { NotificationsMenu } from './NotificationsMenu';
 
 interface TopbarProps {
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
   onOpenMobileMenu: () => void;
 }
 
-export function Topbar({ onOpenMobileMenu }: TopbarProps) {
+export function Topbar({
+  sidebarCollapsed,
+  onToggleSidebar,
+  onOpenMobileMenu,
+}: TopbarProps) {
   const {
     selectedEntityId,
     setSelectedEntityId,
@@ -42,7 +48,17 @@ export function Topbar({ onOpenMobileMenu }: TopbarProps) {
           type="button"
           onClick={onOpenMobileMenu}
           aria-label="Ouvrir le menu de navigation"
-          className="lg:hidden rounded-lg p-2 text-[#19283E]/70 hover:bg-[#E1E4EA]/50"
+          className="lg:hidden rounded-lg p-2 text-[#19283E]/75 hover:bg-[#E1E4EA]/50 transition-colors"
+        >
+          <Menu className="h-5 w-5" />
+        </button>
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          aria-label={sidebarCollapsed ? 'Afficher pleinement le menu latéral' : 'Réduire le menu latéral'}
+          aria-expanded={!sidebarCollapsed}
+          title={sidebarCollapsed ? 'Afficher le menu complet' : 'Réduire le menu'}
+          className="hidden lg:inline-flex items-center justify-center rounded-lg p-2 text-[#19283E]/75 hover:bg-[#E1E4EA]/50 hover:text-[#19283E] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A125]"
         >
           <Menu className="h-5 w-5" />
         </button>

@@ -10,6 +10,7 @@ import {
   canManageEntities,
   canManageSettings,
   canManageUsers,
+  canResetUserPassword,
   canViewAllEntities,
   PRODUCT_ACCESS_DENIED_MESSAGE,
   computeDashboardKpis,
@@ -29,6 +30,7 @@ import {
   validateActionInput,
   validateDealInput,
   validateProspectInput,
+  validateSelfPasswordChange,
 } from './crmLogic';
 import {
   AccountAccessDeniedError,
@@ -539,4 +541,34 @@ test('Sales users can create products but cannot edit or delete products', () =>
   assert.equal(canDeleteProductRecord(SALES_IMPROVEO), false);
   assert.equal(canDeleteProductRecord(READER_USER), false);
 });
+
+test('Super Admin password management permissions, validation, and Firestore metadata sanitization', () => {
+  const entityAdmin: UserProfile = { ...SALES_IMPROVEO, uid: 'u-ea', role: 'entity_admin' };
+  const inactiveAdmin: UserProfile = { ...SUPER_ADMIN, active: false };
+
+  assert.equal(canResetUserPassword(SUPER_ADMIN), true);
+  assert.equal(canResetUserPassword(entityAdmin), false);
+  assert.equal(canResetUserPassword(SALES_IMPROVEO), false);
+  assert.equal(canResetUserPassword(inactiveAdmin), false);
+  assert.equal(canResetUserPassword(null), false);
+
+  assert.ok(validateSelfPasswordChange('', 'Nouveau123!', 'Nouveau123!'));
+  assert.ok(validateSelfPasswordChange('Ancien123!', '12345', '12345'));
+  assert.ok(validateSelfPasswordChange('Meme123!', 'Meme123!', 'Meme123!'));
+  assert.ok(validateSelfPasswordChange('Ancien123!', 'Nouveau123!', 'Autre123!'));
+  assert.equal(validateSelfPasswordChange('Ancien123!', 'Nouveau123!', 'Nouveau123!'), null);
+
+  const withResetMeta = sanitizeUserProfileForWrite({
+    ...SALES_IMPROVEO,
+    passwordResetRequestedAt: ' 2026-11-28T10:45:00Z ',
+    passwordResetByUid: ' u-admin ',
+    passwordResetByName: ' Nadia Benali ',
+    passwordUpdatedAt: '  ',
+  });
+  assert.equal(withResetMeta.passwordResetRequestedAt, '2026-11-28T10:45:00Z');
+  assert.equal(withResetMeta.passwordResetByUid, 'u-admin');
+  assert.equal(withResetMeta.passwordResetByName, 'Nadia Benali');
+  assert.equal('passwordUpdatedAt' in withResetMeta, false);
+});
+
 

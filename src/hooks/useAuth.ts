@@ -33,6 +33,7 @@ export function useAuth() {
     enterDemoMode,
     switchDemoUser,
     logout,
+    requestPublicPasswordReset,
   } = useCrm();
 
   return {
@@ -66,5 +67,6 @@ export function useAuth() {
     enterDemoMode,
     switchDemoUser,
     logout,
+    requestPublicPasswordReset,
   };
 }

@@ -22,6 +22,7 @@ export function LoginPage() {
     authAccessError,
     clearAuthAccessError,
     retryFirebaseConnection,
+    requestPublicPasswordReset,
   } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -89,6 +90,31 @@ export function LoginPage() {
       }
     } catch (err) {
       setErrorMsg(formatFirebaseAuthErrorFr(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    clearAuthAccessError();
+    if (!email.trim()) {
+      setErrorMsg('Saisissez d’abord votre adresse email professionnelle ci-dessus.');
+      return;
+    }
+    setLoading(true);
+    try {
+      await requestPublicPasswordReset(email);
+      setInfoMsg(
+        `Un lien de réinitialisation du mot de passe vient d'être envoyé à ${email.trim()}.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Impossible d'envoyer le lien de réinitialisation."
+      );
     } finally {
       setLoading(false);
     }
@@ -256,12 +282,22 @@ export function LoginPage() {
               </div>
 
               <div>
-                <label
-                  htmlFor="login-password"
-                  className="block text-xs font-medium text-[#19283E] mb-1.5"
-                >
-                  Mot de passe
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="login-password"
+                    className="block text-xs font-medium text-[#19283E]"
+                  >
+                    Mot de passe
+                  </label>
+                  <button
+                    type="button"
+                    disabled={loading || !firebaseAvailable}
+                    onClick={handleForgotPassword}
+                    className="text-xs font-medium text-[#AD7300] hover:text-[#8f5e00] hover:underline disabled:opacity-50"
+                  >
+                    Mot de passe oublié ?
+                  </button>
+                </div>
                 <div className="relative">
                   <Lock className="h-4 w-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
                   <input

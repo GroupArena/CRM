@@ -157,6 +157,21 @@ export function sanitizeUserProfileForWrite(
       : [],
     active: Boolean(rest.active),
   };
+  if (typeof rest.passwordUpdatedAt === 'string' && rest.passwordUpdatedAt.trim()) {
+    clean.passwordUpdatedAt = rest.passwordUpdatedAt.trim().slice(0, 40);
+  }
+  if (
+    typeof rest.passwordResetRequestedAt === 'string' &&
+    rest.passwordResetRequestedAt.trim()
+  ) {
+    clean.passwordResetRequestedAt = rest.passwordResetRequestedAt.trim().slice(0, 40);
+  }
+  if (typeof rest.passwordResetByUid === 'string' && rest.passwordResetByUid.trim()) {
+    clean.passwordResetByUid = rest.passwordResetByUid.trim().slice(0, 128);
+  }
+  if (typeof rest.passwordResetByName === 'string' && rest.passwordResetByName.trim()) {
+    clean.passwordResetByName = rest.passwordResetByName.trim().slice(0, 120);
+  }
   return clean;
 }
 
@@ -232,6 +247,30 @@ export function canDeleteUserAccount(
   target: Pick<UserProfile, 'uid'>
 ): boolean {
   return isSuperAdminUser(actor) && Boolean(actor && target.uid !== actor.uid);
+}
+
+export function canResetUserPassword(actor: UserProfile | null): boolean {
+  return isSuperAdminUser(actor);
+}
+
+export function validateSelfPasswordChange(
+  currentPassword: string,
+  newPassword: string,
+  confirmPassword: string
+): string | null {
+  if (!currentPassword) {
+    return 'Veuillez saisir votre mot de passe actuel.';
+  }
+  if (newPassword.length < 6) {
+    return 'Le nouveau mot de passe doit contenir au moins 6 caractères.';
+  }
+  if (newPassword === currentPassword) {
+    return 'Le nouveau mot de passe doit être différent du mot de passe actuel.';
+  }
+  if (newPassword !== confirmPassword) {
+    return 'La confirmation ne correspond pas au nouveau mot de passe.';
+  }
+  return null;
 }
 
 export const PRODUCT_ACCESS_DENIED_MESSAGE = "Vous n'avez pas les accès requis";

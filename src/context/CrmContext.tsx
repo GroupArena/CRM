@@ -10,10 +10,12 @@ import {
 import { where } from 'firebase/firestore';
 import {
   auth,
+  changeCurrentUserPassword,
   createAuthUserAsAdmin,
   googleProvider,
   isFirebaseConfigured,
   recoverFirestoreNetwork,
+  sendUserPasswordResetEmail,
   testFirestoreConnection,
 } from '../firebase';
 import {
@@ -148,6 +150,7 @@ import {
   mergeDefaultRecordsById,
   PRODUCT_ACCESS_DENIED_MESSAGE,
   setActiveDefaultCurrency,
+  validateSelfPasswordChange,
   type FirestoreConnectionStatus,
 } from '../utils/crmLogic';
 import {
@@ -307,6 +310,7 @@ interface CrmContextValue {
   enterDemoMode: (userUid?: string) => void;
   switchDemoUser: (userUid: string) => void;
   logout: () => Promise<void>;
+  requestPublicPasswordReset: (email: string) => Promise<void>;
   // Companies & Contacts (Shared)
   createCompany: (data: Omit<Company, 'id' | 'createdAt' | 'updatedAt'>) => Promise<Company>;
   updateCompany: (company: Company) => Promise<void>;
@@ -377,6 +381,12 @@ interface CrmContextValue {
   saveUser: (user: UserProfile) => Promise<void>;
   patchUser: (uid: string, updater: (latest: UserProfile) => UserProfile) => Promise<void>;
   createManagedUser: (payload: CreateManagedUserPayload) => Promise<UserProfile>;
+  sendPasswordResetForUser: (targetUid: string) => Promise<void>;
+  changeOwnPassword: (
+    currentPassword: string,
+    newPassword: string,
+    confirmPassword: string
+  ) => Promise<void>;
   deleteUser: (uid: string) => Promise<void>;
   saveTag: (tag: CrmTag, isNew: boolean) => Promise<void>;
   deleteTag: (tagId: string) => Promise<void>;
@@ -2994,7 +3004,8 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
 
   const persistUserUpdate = async (
     targetUid: string,
-    computeNext: (latest: UserProfile) => UserProfile
+    computeNext: (latest: UserProfile) => UserProfile,
+    options?: { toastTitle?: string; toastDescription?: string }
   ) => {
     if (!assertSuperAdminSettings()) return;
     const matchUser = (u: UserProfile) => {
@@ -3029,7 +3040,11 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         users: prev.users.map((u) => (u.uid === updated.uid ? updated : u)),
       }));
-      addToast({ type: 'success', title: 'Rôle et accès enregistrés', description: updated.displayName });
+      addToast({
+        type: 'success',
+        title: options?.toastTitle ?? 'Rôle et accès enregistrés',
+        description: options?.toastDescription ?? updated.displayName,
+      });
       return;
     }
 
@@ -3046,7 +3061,11 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
 
     try {
       await currentWrite;
-      addToast({ type: 'success', title: 'Rôle et accès enregistrés', description: updated.displayName });
+      addToast({
+        type: 'success',
+        title: options?.toastTitle ?? 'Rôle et accès enregistrés',
+        description: options?.toastDescription ?? updated.displayName,
+      });
     } catch (err) {
       const currentPending = pendingUserWritesRef.current.get(updated.uid) ?? 1;
       if (currentPending <= 1) {
@@ -3155,6 +3174,156 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       description: `${newUser.displayName} (${newUser.email})`,
     });
     return newUser;
+  };
+
+  const requestPublicPasswordReset = async (email: string): Promise<void> => {
+    const cleanEmail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Veuillez saisir une adresse email valide.');
+    }
+    try {
+      await sendUserPasswordResetEmail(cleanEmail);
+    } catch (err) {
+      const code = ((err as { code?: string })?.code ?? '').toLowerCase();
+      if (code === 'auth/user-not-found') {
+        throw new Error('Aucun compte trouvé avec cette adresse email.');
+      }
+      throw new Error(formatFirebaseAuthErrorFr(err));
+    }
+  };
+
+  const sendPasswordResetForUser = async (targetUid: string): Promise<void> => {
+    if (!canManageSettings(currentUser)) {
+      throw new Error('Seul un Super Admin peut réinitialiser le mot de passe d’un utilisateur.');
+    }
+    const target = usersRef.current.find(
+      (u) => u.uid === targetUid || (u as UserProfile & { id?: string }).id === targetUid
+    );
+    if (!target || !target.email) {
+      throw new Error('Utilisateur ou adresse email introuvable.');
+    }
+
+    if (authMode === 'firebase') {
+      try {
+        await sendUserPasswordResetEmail(target.email);
+      } catch (err) {
+        const code = ((err as { code?: string })?.code ?? '').toLowerCase();
+        if (code === 'auth/user-not-found') {
+          throw new Error(
+            "Ce compte n'existe pas dans Firebase Authentication (ou a été supprimé côté Auth)."
+          );
+        }
+        throw new Error(formatFirebaseAuthErrorFr(err));
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    await persistUserUpdate(
+      target.uid,
+      (latest) => ({
+        ...latest,
+        passwordResetRequestedAt: nowIso,
+        passwordResetByUid: currentUser?.uid ?? '',
+        passwordResetByName: currentUser?.displayName ?? 'Super Admin',
+      }),
+      {
+        toastTitle: 'Lien de réinitialisation envoyé',
+        toastDescription:
+          authMode === 'firebase'
+            ? `Email envoyé à ${target.email} et base Firestore mise à jour.`
+            : `${target.displayName} — suivi mis à jour (mode démo).`,
+      }
+    );
+
+    await recordLog(
+      defaultEntityScopeId(),
+      'user_password_reset_sent',
+      'user',
+      target.uid,
+      `Réinitialisation de mot de passe déclenchée pour ${target.displayName} (${target.email}).`
+    );
+  };
+
+  const changeOwnPassword = async (
+    currentPassword: string,
+    newPassword: string,
+    confirmPassword: string
+  ): Promise<void> => {
+    if (!currentUser || !currentUser.active) {
+      throw new Error('Session utilisateur active requise.');
+    }
+    const validationErr = validateSelfPasswordChange(
+      currentPassword,
+      newPassword,
+      confirmPassword
+    );
+    if (validationErr) {
+      throw new Error(validationErr);
+    }
+
+    if (authMode === 'firebase') {
+      try {
+        await changeCurrentUserPassword(currentPassword, newPassword);
+      } catch (err) {
+        const code = ((err as { code?: string })?.code ?? '').toLowerCase();
+        if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+          throw new Error('Le mot de passe actuel est incorrect.');
+        }
+        if (code === 'auth/weak-password') {
+          throw new Error('Mot de passe trop faible (6 caractères minimum).');
+        }
+        throw new Error(formatFirebaseAuthErrorFr(err));
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    if (canManageSettings(currentUser)) {
+      await persistUserUpdate(
+        currentUser.uid,
+        (latest) => ({
+          ...latest,
+          passwordUpdatedAt: nowIso,
+        }),
+        {
+          toastTitle: 'Mot de passe modifié',
+          toastDescription:
+            authMode === 'firebase'
+              ? 'Firebase Auth et la base Firestore ont été mis à jour.'
+              : 'Mot de passe mis à jour (mode démo).',
+        }
+      );
+    } else {
+      const updatedSelf: UserProfile = {
+        ...currentUser,
+        passwordUpdatedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      if (authMode === 'demo') {
+        persistDemoState((prev) => ({
+          ...prev,
+          users: prev.users.map((u) => (u.uid === updatedSelf.uid ? updatedSelf : u)),
+        }));
+      } else {
+        await updateUserDoc(updatedSelf);
+      }
+      setCurrentUser(updatedSelf);
+      addToast({
+        type: 'success',
+        title: 'Mot de passe modifié',
+        description:
+          authMode === 'firebase'
+            ? 'Firebase Auth et la base Firestore ont été mis à jour.'
+            : 'Mot de passe mis à jour (mode démo).',
+      });
+    }
+
+    await recordLog(
+      defaultEntityScopeId(),
+      'user_password_changed',
+      'user',
+      currentUser.uid,
+      `Mot de passe modifié pour ${currentUser.displayName} (${currentUser.email}).`
+    );
   };
 
   const deleteUser = async (uid: string) => {
@@ -3596,6 +3765,9 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         saveUser,
         patchUser,
         createManagedUser,
+        sendPasswordResetForUser,
+        changeOwnPassword,
+        requestPublicPasswordReset,
         deleteUser,
         saveTag,
         deleteTag,

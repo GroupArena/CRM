@@ -103,6 +103,15 @@ export function formatFirebaseAuthErrorFr(error: unknown): string {
   if (code === 'auth/too-many-requests' || msg.includes('too-many-requests')) {
     return 'Trop de tentatives. Veuillez patienter quelques instants avant de réessayer.';
   }
+  if (code === 'auth/requires-recent-login' || msg.includes('requires-recent-login')) {
+    return 'Pour des raisons de sécurité, veuillez confirmer votre mot de passe actuel ou vous reconnecter.';
+  }
+  if (code === 'auth/weak-password' || msg.includes('weak-password')) {
+    return 'Mot de passe trop faible (6 caractères minimum).';
+  }
+  if (code === 'auth/invalid-email' || msg.includes('invalid-email')) {
+    return 'Adresse email invalide.';
+  }
   if (code === 'auth/operation-not-allowed' || msg.includes('operation-not-allowed')) {
     return 'La connexion Email/Mot de passe doit être activée dans la console Firebase Authentication.';
   }

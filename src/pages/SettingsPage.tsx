@@ -25,6 +25,7 @@ import {
   Check,
   X,
   FolderTree,
+  KeyRound,
 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { useAuth } from '../hooks/useAuth';
@@ -38,7 +39,7 @@ import {
   type UserProfile,
   type UserRole,
 } from '../types';
-import { formatCurrency, sanitizeSafeImageSrc } from '../utils/crmLogic';
+import { formatCurrency, formatDateTimeFr, sanitizeSafeImageSrc } from '../utils/crmLogic';
 import {
   dedupeCatalogValues,
   isValidHttpUrl,
@@ -82,6 +83,8 @@ export function SettingsPage() {
     saveUser,
     patchUser,
     createManagedUser,
+    sendPasswordResetForUser,
+    changeOwnPassword,
     deleteUser,
     saveTag,
     deleteTag,
@@ -127,6 +130,26 @@ export function SettingsPage() {
   const [creatingUser, setCreatingUser] = useState(false);
   const [confirmDeleteUser, setConfirmDeleteUser] = useState<UserProfile | null>(null);
   const [deletingUser, setDeletingUser] = useState(false);
+
+  // Gestion mot de passe utilisateur (Super Admin)
+  const [passwordModalUser, setPasswordModalUser] = useState<UserProfile | null>(null);
+  const [passwordModalMode, setPasswordModalMode] = useState<'self_direct' | 'reset_email'>(
+    'reset_email'
+  );
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [passwordModalError, setPasswordModalError] = useState<string | null>(null);
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  const openPasswordModal = (target: UserProfile) => {
+    setPasswordModalUser(target);
+    setPasswordModalMode(target.uid === user?.uid ? 'self_direct' : 'reset_email');
+    setCurrentPwd('');
+    setNewPwd('');
+    setConfirmPwd('');
+    setPasswordModalError(null);
+  };
 
   // Tags de qualification : ajout, édition, suppression (Super Admin)
   const [newTagName, setNewTagName] = useState('');
@@ -2148,6 +2171,17 @@ export function SettingsPage() {
                           )}
                         </div>
                         <p className="text-xs text-slate-500">{u.email}</p>
+                        {u.passwordUpdatedAt && (
+                          <p className="mt-0.5 text-[11px] text-emerald-700">
+                            Mot de passe modifié le {formatDateTimeFr(u.passwordUpdatedAt)}
+                          </p>
+                        )}
+                        {u.passwordResetRequestedAt && (
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            Réinitialisation envoyée le {formatDateTimeFr(u.passwordResetRequestedAt)}
+                            {u.passwordResetByName ? ` par ${u.passwordResetByName}` : ''}
+                          </p>
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         {canEditSettings ? (
@@ -2220,21 +2254,37 @@ export function SettingsPage() {
                       </td>
                       {canEditSettings && (
                         <td className="py-3 px-4 text-right">
-                          <button
-                            type="button"
-                            disabled={isSelf}
-                            onClick={() => setConfirmDeleteUser(u)}
-                            aria-label={`Supprimer ${u.displayName}`}
-                            title={
-                              isSelf
-                                ? 'Impossible de supprimer votre propre compte'
-                                : 'Supprimer cet utilisateur'
-                            }
-                            className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            Supprimer
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openPasswordModal(u)}
+                              aria-label={`Mot de passe de ${u.displayName}`}
+                              title={
+                                isSelf
+                                  ? 'Modifier ou réinitialiser votre mot de passe'
+                                  : 'Envoyer un lien de réinitialisation de mot de passe'
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-[#19283E]/20 bg-white px-2.5 py-1 text-xs font-medium text-[#19283E] hover:bg-slate-50 whitespace-nowrap"
+                            >
+                              <KeyRound className="h-3.5 w-3.5 text-[#AD7300]" />
+                              Mot de passe
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSelf}
+                              onClick={() => setConfirmDeleteUser(u)}
+                              aria-label={`Supprimer ${u.displayName}`}
+                              title={
+                                isSelf
+                                  ? 'Impossible de supprimer votre propre compte'
+                                  : 'Supprimer cet utilisateur'
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Supprimer
+                            </button>
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -2812,6 +2862,214 @@ export function SettingsPage() {
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* Modal gestion mot de passe utilisateur (Super Admin) */}
+      <Modal
+        open={Boolean(passwordModalUser)}
+        onClose={() => {
+          if (!savingPassword) setPasswordModalUser(null);
+        }}
+        title="Gestion du mot de passe"
+        subtitle={
+          passwordModalUser
+            ? `${passwordModalUser.displayName} (${passwordModalUser.email})`
+            : undefined
+        }
+      >
+        {passwordModalUser && (
+          <div className="space-y-4">
+            {passwordModalUser.uid === user?.uid && (
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 w-full">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasswordModalMode('self_direct');
+                    setPasswordModalError(null);
+                  }}
+                  className={`flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    passwordModalMode === 'self_direct'
+                      ? 'bg-[#19283E] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Modifier directement
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasswordModalMode('reset_email');
+                    setPasswordModalError(null);
+                  }}
+                  className={`flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    passwordModalMode === 'reset_email'
+                      ? 'bg-[#19283E] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Envoyer un lien par email
+                </button>
+              </div>
+            )}
+
+            {passwordModalError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+              >
+                {passwordModalError}
+              </div>
+            )}
+
+            {passwordModalUser.uid === user?.uid && passwordModalMode === 'self_direct' ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setPasswordModalError(null);
+                  setSavingPassword(true);
+                  try {
+                    await changeOwnPassword(currentPwd, newPwd, confirmPwd);
+                    setPasswordModalUser(null);
+                  } catch (err) {
+                    setPasswordModalError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Impossible de modifier le mot de passe.'
+                    );
+                  } finally {
+                    setSavingPassword(false);
+                  }
+                }}
+                className="space-y-3"
+                noValidate
+              >
+                <div>
+                  <label
+                    htmlFor="self-current-password"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Mot de passe actuel *
+                  </label>
+                  <input
+                    id="self-current-password"
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPwd}
+                    onChange={(e) => setCurrentPwd(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm"
+                    required
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="self-new-password"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Nouveau mot de passe *
+                    </label>
+                    <input
+                      id="self-new-password"
+                      type="password"
+                      autoComplete="new-password"
+                      value={newPwd}
+                      onChange={(e) => setNewPwd(e.target.value)}
+                      placeholder="Minimum 6 caractères"
+                      className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="self-confirm-password"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Confirmer le mot de passe *
+                    </label>
+                    <input
+                      id="self-confirm-password"
+                      type="password"
+                      autoComplete="new-password"
+                      value={confirmPwd}
+                      onChange={(e) => setConfirmPwd(e.target.value)}
+                      placeholder="Répéter le mot de passe"
+                      className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm"
+                      required
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Le nouveau mot de passe sera appliqué immédiatement à votre compte Firebase Authentication et synchronisé dans Firestore.
+                </p>
+                <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">
+                  <button
+                    type="button"
+                    disabled={savingPassword}
+                    onClick={() => setPasswordModalUser(null)}
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingPassword}
+                    className="h-9 rounded-lg bg-[#19283E] px-4 text-sm font-medium text-white hover:bg-[#223552] disabled:opacity-50"
+                  >
+                    {savingPassword ? 'Enregistrement...' : 'Enregistrer le mot de passe'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="space-y-4">
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-1.5 text-xs text-slate-700">
+                  <p className="font-medium text-slate-900">
+                    Envoi sécurisé d’un lien de réinitialisation Firebase Auth
+                  </p>
+                  <p className="leading-relaxed">
+                    Un email officiel de réinitialisation de mot de passe sera envoyé à{' '}
+                    <strong>{passwordModalUser.email}</strong> pour lui permettre de choisir un nouveau mot de passe sécurisé. La fiche utilisateur dans Firestore et le journal d’audit seront automatiquement mis à jour.
+                  </p>
+                </div>
+                <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">
+                  <button
+                    type="button"
+                    disabled={savingPassword}
+                    onClick={() => setPasswordModalUser(null)}
+                    className="h-9 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Annuler
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingPassword}
+                    onClick={async () => {
+                      setPasswordModalError(null);
+                      setSavingPassword(true);
+                      try {
+                        await sendPasswordResetForUser(passwordModalUser.uid);
+                        setPasswordModalUser(null);
+                      } catch (err) {
+                        setPasswordModalError(
+                          err instanceof Error
+                            ? err.message
+                            : "Impossible d'envoyer le lien de réinitialisation."
+                        );
+                      } finally {
+                        setSavingPassword(false);
+                      }
+                    }}
+                    className="h-9 rounded-lg bg-[#19283E] px-4 text-sm font-medium text-white hover:bg-[#223552] disabled:opacity-50"
+                  >
+                    {savingPassword
+                      ? 'Envoi en cours...'
+                      : 'Envoyer le lien et mettre à jour Firestore'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </Modal>
     </div>
   );

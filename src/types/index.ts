@@ -15,6 +15,10 @@ export interface UserProfile {
   role: UserRole;
   entityIds: string[];
   active: boolean;
+  passwordUpdatedAt?: string;
+  passwordResetRequestedAt?: string;
+  passwordResetByUid?: string;
+  passwordResetByName?: string;
   createdAt: string;
   updatedAt: string;
 }
