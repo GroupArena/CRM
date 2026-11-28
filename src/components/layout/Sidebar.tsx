@@ -17,8 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { useActions } from '../../hooks/useActions';
-import { resolveAssetUrl } from '../../utils/branding';
-import { BrandLogo } from '../ui/BrandLogo';
+import { ArenaMonogram, BrandLogo } from '../ui/BrandLogo';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -78,11 +77,9 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
           className={`flex items-center py-2 min-w-0 ${isCollapsed ? 'justify-center' : ''}`}
         >
           {isCollapsed ? (
-            <img
-              src={resolveAssetUrl('assets/aistudio/Monogramme_Arena_Dor__204b02cc.png')}
-              alt="Monogramme Arena Group"
-              referrerPolicy="no-referrer"
-              className="h-9 w-9 object-contain invert hue-rotate-180 mix-blend-screen"
+            <ArenaMonogram
+              label="Monogramme Arena Group"
+              className="h-9 w-9 shrink-0"
             />
           ) : (
             <BrandLogo

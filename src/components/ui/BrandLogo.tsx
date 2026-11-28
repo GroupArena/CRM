@@ -58,32 +58,50 @@ export function BrandLogo({
 }
 
 export function ArenaSymbol({
-  className = 'h-8 w-8',
+  className = 'h-9 w-9',
   color = '#C9A125',
   opacity = 1,
+  label,
 }: {
   className?: string;
   color?: string;
   opacity?: number;
+  label?: string;
 }) {
   return (
     <svg
-      viewBox="0 0 64 64"
+      viewBox="0 0 1000 1000"
       fill="none"
-      aria-hidden="true"
+      role={label ? 'img' : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
       className={className}
       style={{ opacity }}
     >
-      <rect
-        x="24"
-        y="8"
-        width="12"
-        height="40"
-        rx="6"
-        transform="rotate(30 30 28)"
-        fill={color}
+      <line
+        x1="517"
+        y1="300"
+        x2="283"
+        y2="699"
+        stroke={color}
+        strokeWidth="238"
+        strokeLinecap="round"
       />
-      <circle cx="46" cy="44" r="7" fill={color} />
+      <circle cx="760" cy="695" r="119" fill={color} />
     </svg>
   );
+}
+
+export function ArenaMonogram({
+  className = 'h-9 w-9',
+  color = '#C9A125',
+  opacity = 1,
+  label,
+}: {
+  className?: string;
+  color?: string;
+  opacity?: number;
+  label?: string;
+}) {
+  return <ArenaSymbol className={className} color={color} opacity={opacity} label={label} />;
 }

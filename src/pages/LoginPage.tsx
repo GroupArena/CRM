@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import { Lock, Mail, ArrowRight, CheckCircle2, RefreshCw, WifiOff } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { DEFAULT_ENTITIES } from '../services/seedData';
-import { BrandLogo } from '../components/ui/BrandLogo';
-import { resolveAssetUrl } from '../utils/branding';
+import { ArenaMonogram, BrandLogo } from '../components/ui/BrandLogo';
 import { formatFirebaseAuthErrorFr } from '../utils/firebaseErrors';
 import { shouldShowDemoModeOption } from '../utils/crmLogic';
 
@@ -133,11 +132,9 @@ export function LoginPage() {
         aria-hidden="true"
         className="pointer-events-none absolute -bottom-8 -right-6 select-none"
       >
-        <img
-          src={resolveAssetUrl('assets/aistudio/Monogramme_Arena_Dor__204b02cc.png')}
-          alt=""
-          referrerPolicy="no-referrer"
-          className="h-60 w-60 sm:h-72 sm:w-72 object-contain invert hue-rotate-180 mix-blend-screen opacity-[0.09]"
+        <ArenaMonogram
+          className="h-60 w-60 sm:h-72 sm:w-72"
+          opacity={0.14}
         />
       </div>
 
