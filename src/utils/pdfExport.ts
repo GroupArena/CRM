@@ -270,6 +270,11 @@ interface UnifiedPdfDocumentInput {
   }>;
 }
 
+import {
+  formatPageNumberLabel,
+  getFooterRightTextRgb,
+} from './documentPagination';
+
 export async function buildArenaA4Pdf(
   input: UnifiedPdfDocumentInput,
   ctx: PdfDocContext
@@ -292,18 +297,75 @@ export async function buildArenaA4Pdf(
     deductedDepositAmount: input.deductedDepositAmount,
   });
 
-  // --- 1. Top decorative angled banner (Charte Graphique) ---
-  doc.setFillColor(...theme.softTintRgb);
-  doc.triangle(108, 0, 210, 0, 210, 11, 'F');
-  doc.triangle(108, 0, 99, 11, 210, 11, 'F');
+  const footerY = 283;
+  const CONTENT_BOTTOM_LIMIT = 274;
+  const CONTINUATION_TOP_Y = 23;
+  const currencyLabel = input.currency === 'MGA' ? 'Ariary' : input.currency;
+  const clientTitle = ctx.company?.legalName || ctx.contact?.fullName || 'Client';
 
-  doc.setFillColor(...theme.primaryRgb);
-  doc.triangle(0, 0, 128, 0, 116, 11, 'F');
-  doc.triangle(0, 0, 0, 11, 116, 11, 'F');
+  const drawTopAngledBanner = () => {
+    doc.setFillColor(...theme.softTintRgb);
+    doc.triangle(108, 0, 210, 0, 210, 11, 'F');
+    doc.triangle(108, 0, 99, 11, 210, 11, 'F');
 
-  doc.setFillColor(...theme.secondaryRgb);
-  doc.triangle(116, 11, 128, 0, 132, 0, 'F');
-  doc.triangle(116, 11, 132, 0, 120, 11, 'F');
+    doc.setFillColor(...theme.primaryRgb);
+    doc.triangle(0, 0, 128, 0, 116, 11, 'F');
+    doc.triangle(0, 0, 0, 11, 116, 11, 'F');
+
+    doc.setFillColor(...theme.secondaryRgb);
+    doc.triangle(116, 11, 128, 0, 132, 0, 'F');
+    doc.triangle(116, 11, 132, 0, 120, 11, 'F');
+  };
+
+  const drawContinuationHeader = () => {
+    doc.setFont(fonts.headingFamily, fonts.headingBoldStyle);
+    doc.setFontSize(8.5);
+    doc.setTextColor(30, 41, 59);
+    doc.text(`${docTitle} · N° ${input.documentNumber}`, 14, 17);
+
+    doc.setFont(fonts.bodyFamily, fonts.bodyNormalStyle);
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(clientTitle, 196, 17, { align: 'right' });
+
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.25);
+    doc.line(14, 19.2, 196, 19.2);
+  };
+
+  const drawTableHeader = (startY: number): number => {
+    doc.setFillColor(...theme.tableHeaderRgb);
+    doc.rect(14, startY, 182, 13, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont(fonts.bodyFamily, fonts.bodyBoldStyle);
+    doc.setFontSize(8);
+
+    doc.text('QUANTITÉ', 27, startY + 7.5, { align: 'center' });
+    doc.text('DESCRIPTIONS', 72, startY + 7.5, { align: 'center' });
+    doc.text('PRIX UNITAIRE', 142, startY + 5.8, { align: 'center' });
+    doc.text(`(${currencyLabel})`, 142, startY + 9.8, { align: 'center' });
+    doc.text('MONTANT', 179, startY + 5.8, { align: 'center' });
+    doc.text(`(${currencyLabel})`, 179, startY + 9.8, { align: 'center' });
+
+    return startY + 19;
+  };
+
+  const startContinuationPage = (repeatTableHeader: boolean): number => {
+    doc.addPage();
+    drawTopAngledBanner();
+    drawContinuationHeader();
+    if (repeatTableHeader) {
+      const nextY = drawTableHeader(CONTINUATION_TOP_Y);
+      doc.setTextColor(17, 24, 39);
+      doc.setFont(fonts.bodyFamily, fonts.bodyNormalStyle);
+      doc.setFontSize(8.5);
+      return nextY;
+    }
+    return CONTINUATION_TOP_Y + 3;
+  };
+
+  // --- 1. Page 1 decorative angled banner (Charte Graphique) ---
+  drawTopAngledBanner();
 
   // --- 2. Load entity light logo + Signature & Tampon ---
   const includeStampAndSignature = shouldRenderStampAndSignature(input.kind);
@@ -369,7 +431,6 @@ export async function buildArenaA4Pdf(
   doc.text(input.kind === 'quote' ? 'DESTINATAIRE:' : 'FACTURÉ À:', 14, clientY);
   clientY += 5.2;
 
-  const clientTitle = ctx.company?.legalName || ctx.contact?.fullName || 'Client';
   doc.text(clientTitle, 14, clientY);
   clientY += 4.2;
 
@@ -426,35 +487,82 @@ export async function buildArenaA4Pdf(
   doc.setFont(fonts.bodyFamily, fonts.bodyBoldStyle);
   doc.text(formatDateFr(input.secondaryDate), 160, metaStartY + 14);
 
-  // --- 5. Line Items Table with Entity Theme Color ---
-  const currencyLabel = input.currency === 'MGA' ? 'Ariary' : input.currency;
+  // --- 5. Line Items Table with Entity Theme Color & Automatic Multi-Page Break ---
   let tableY = Math.max(clientY + 6, metaStartY + 26);
+  if (input.items.length > 0 && tableY + 28 > CONTENT_BOTTOM_LIMIT) {
+    tableY = startContinuationPage(true);
+  } else {
+    tableY = drawTableHeader(tableY);
+  }
 
-  doc.setFillColor(...theme.tableHeaderRgb);
-  doc.rect(14, tableY, 182, 13, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont(fonts.bodyFamily, fonts.bodyBoldStyle);
-  doc.setFontSize(8);
-
-  doc.text('QUANTITÉ', 27, tableY + 7.5, { align: 'center' });
-  doc.text('DESCRIPTIONS', 72, tableY + 7.5, { align: 'center' });
-  doc.text('PRIX UNITAIRE', 142, tableY + 5.8, { align: 'center' });
-  doc.text(`(${currencyLabel})`, 142, tableY + 9.8, { align: 'center' });
-  doc.text('MONTANT', 179, tableY + 5.8, { align: 'center' });
-  doc.text(`(${currencyLabel})`, 179, tableY + 9.8, { align: 'center' });
-
-  tableY += 19;
   doc.setTextColor(17, 24, 39);
   doc.setFont(fonts.bodyFamily, fonts.bodyNormalStyle);
   doc.setFontSize(8.5);
 
-  for (const item of input.items) {
-    if (tableY > 215) {
-      doc.addPage();
-      tableY = 20;
-    }
+  const freshContTableCapacity = CONTENT_BOTTOM_LIMIT - (CONTINUATION_TOP_Y + 19);
+
+  for (let idx = 0; idx < input.items.length; idx += 1) {
+    const item = input.items[idx];
+    doc.setFont(fonts.bodyFamily, fonts.bodySemiBoldStyle);
+    doc.setFontSize(8.5);
     const descLines = doc.splitTextToSize(item.label, 76);
 
+    const formattedLines = item.description
+      ? parseFormattedDescriptionLines(item.description)
+      : [];
+
+    // Pre-compute description height so short/medium items never split awkwardly mid-row
+    let estimatedDescHeight = 0;
+    if (formattedLines.length > 0) {
+      doc.setFont(fonts.bodyFamily, fonts.bodyNormalStyle);
+      doc.setFontSize(7.5);
+      for (const fLine of formattedLines) {
+        if (fLine.kind === 'blank') {
+          estimatedDescHeight += 2.2;
+          continue;
+        }
+        const indentX = 43 + (fLine.indentLevel > 0 ? 3 : 0);
+        const availableWidth = Math.max(20, 76 - (indentX - 43));
+        if (fLine.kind === 'bullet') {
+          const bulletGlyph = fLine.bullet || '-';
+          const markerWidth = Math.max(2.6, doc.getTextWidth(`${bulletGlyph} `));
+          const wrapped = doc.splitTextToSize(
+            fLine.content,
+            Math.max(18, availableWidth - markerWidth)
+          );
+          estimatedDescHeight += Math.max(1, wrapped.length) * 3.6;
+        } else {
+          const wrapped = doc.splitTextToSize(fLine.content, availableWidth);
+          estimatedDescHeight += Math.max(1, wrapped.length) * 3.6;
+        }
+      }
+      estimatedDescHeight += 1;
+    }
+
+    const labelBlockHeight = descLines.length * 4.5 + 0.5;
+    const totalItemHeight = Math.max(10, labelBlockHeight + estimatedDescHeight + 4);
+    const canStartMultilineOnPage1 =
+      idx === 0 &&
+      doc.getNumberOfPages() === 1 &&
+      formattedLines.length > 3 &&
+      tableY + labelBlockHeight + 14 <= CONTENT_BOTTOM_LIMIT;
+
+    if (tableY + totalItemHeight > CONTENT_BOTTOM_LIMIT) {
+      if (
+        (!canStartMultilineOnPage1 && totalItemHeight <= freshContTableCapacity) ||
+        tableY + labelBlockHeight + 6 > CONTENT_BOTTOM_LIMIT
+      ) {
+        if (idx > 0) {
+          doc.setDrawColor(203, 213, 225);
+          doc.setLineWidth(0.25);
+          doc.line(14, tableY - 1, 196, tableY - 1);
+        }
+        tableY = startContinuationPage(true);
+      }
+    }
+
+    doc.setFontSize(8.5);
+    doc.setTextColor(17, 24, 39);
     doc.setFont(fonts.bodyFamily, fonts.bodyNormalStyle);
     doc.text(String(item.quantity), 27, tableY, { align: 'center' });
     doc.setFont(fonts.bodyFamily, fonts.bodySemiBoldStyle);
@@ -464,47 +572,55 @@ export async function buildArenaA4Pdf(
     doc.text(formatNumberSpacing(item.lineTotal), 179, tableY, { align: 'center' });
 
     let descY = tableY + descLines.length * 4.5 + 0.5;
-    if (item.description) {
-      const formattedLines = parseFormattedDescriptionLines(item.description);
-      if (formattedLines.length > 0) {
-        doc.setFontSize(7.5);
-        doc.setTextColor(100, 116, 139);
-        for (const fLine of formattedLines) {
-          if (descY > 272) {
-            doc.addPage();
-            tableY = 20;
-            descY = 20;
-            doc.setFontSize(7.5);
-            doc.setTextColor(100, 116, 139);
-          }
-          if (fLine.kind === 'blank') {
-            descY += 2.2;
-            continue;
-          }
-          const indentX = 43 + (fLine.indentLevel > 0 ? 3 : 0);
-          const availableWidth = Math.max(20, 76 - (indentX - 43));
-          if (fLine.kind === 'bullet') {
-            const bulletGlyph = fLine.bullet || '-';
-            const markerWidth = Math.max(2.6, doc.getTextWidth(`${bulletGlyph} `));
-            const wrapped = doc.splitTextToSize(
-              fLine.content,
-              Math.max(18, availableWidth - markerWidth)
-            );
-            doc.text(bulletGlyph, indentX, descY);
-            if (wrapped.length > 0) {
-              doc.text(wrapped, indentX + markerWidth, descY);
-            }
-            descY += Math.max(1, wrapped.length) * 3.6;
-          } else {
-            const wrapped = doc.splitTextToSize(fLine.content, availableWidth);
-            doc.text(wrapped, indentX, descY);
-            descY += Math.max(1, wrapped.length) * 3.6;
-          }
+    if (formattedLines.length > 0) {
+      doc.setFontSize(7.5);
+      doc.setTextColor(100, 116, 139);
+      for (const fLine of formattedLines) {
+        if (fLine.kind === 'blank') {
+          descY += 2.2;
+          continue;
         }
-        doc.setFontSize(8.5);
-        doc.setTextColor(17, 24, 39);
-        descY += 1;
+        const indentX = 43 + (fLine.indentLevel > 0 ? 3 : 0);
+        const availableWidth = Math.max(20, 76 - (indentX - 43));
+        let wrapped: string[];
+        let bulletGlyph: string | null = null;
+        let markerWidth = 0;
+
+        if (fLine.kind === 'bullet') {
+          bulletGlyph = fLine.bullet || '-';
+          markerWidth = Math.max(2.6, doc.getTextWidth(`${bulletGlyph} `));
+          wrapped = doc.splitTextToSize(
+            fLine.content,
+            Math.max(18, availableWidth - markerWidth)
+          );
+        } else {
+          wrapped = doc.splitTextToSize(fLine.content, availableWidth);
+        }
+
+        const lineStep = Math.max(1, wrapped.length) * 3.6;
+        if (descY + lineStep > CONTENT_BOTTOM_LIMIT) {
+          doc.setDrawColor(203, 213, 225);
+          doc.setLineWidth(0.25);
+          doc.line(14, descY + 1, 196, descY + 1);
+          tableY = startContinuationPage(true);
+          descY = tableY;
+          doc.setFontSize(7.5);
+          doc.setTextColor(100, 116, 139);
+        }
+
+        if (bulletGlyph) {
+          doc.text(bulletGlyph, indentX, descY);
+          if (wrapped.length > 0) {
+            doc.text(wrapped, indentX + markerWidth, descY);
+          }
+        } else {
+          doc.text(wrapped, indentX, descY);
+        }
+        descY += lineStep;
       }
+      doc.setFontSize(8.5);
+      doc.setTextColor(17, 24, 39);
+      descY += 1;
     }
 
     tableY = Math.max(tableY + 10, descY + 4);
@@ -515,6 +631,12 @@ export async function buildArenaA4Pdf(
   doc.setLineWidth(0.35);
   doc.line(14, tableY, 196, tableY);
   tableY += 6;
+
+  // Check overflow for totals block
+  const totalsHeight = (isDeposit || isBalance ? 11.5 : 0) + 11;
+  if (tableY + totalsHeight > CONTENT_BOTTOM_LIMIT) {
+    tableY = startContinuationPage(false);
+  }
 
   // Subtotal / Deposit / Deducted Deposit breakdown (no TVA)
   if (isDeposit && depositRowLabel) {
@@ -555,7 +677,7 @@ export async function buildArenaA4Pdf(
   doc.text('TVA non applicable', 179, tableY + 4.5, { align: 'center' });
 
   // --- 6. Amount in words & optional Euro bank buying rate ---
-  let wordsY = Math.max(tableY + 18, 178);
+  let wordsY = doc.getNumberOfPages() === 1 ? Math.max(tableY + 18, 178) : tableY + 12;
   const totalWords = formatInvoiceAmountInWords(input.total, input.currency);
   const euroCalc = input.showEuroConversion
     ? computeEuroConversion(input.total, input.euroExchangeRate)
@@ -575,8 +697,26 @@ export async function buildArenaA4Pdf(
 
   doc.setFont(fonts.bodyFamily, fonts.bodyNormalStyle);
   doc.setFontSize(8.5);
+  const sentenceLines = doc.splitTextToSize(sentence, 182) as string[];
+  doc.setFontSize(8);
+  const noteLines =
+    input.notes && input.notes.trim()
+      ? (doc.splitTextToSize(`Notes : ${input.notes.trim()}`, 182) as string[])
+      : [];
+
+  const wordsBlockHeight =
+    sentenceLines.length * 4.5 +
+    3 +
+    (euroCalc ? 5.5 : 0) +
+    (noteLines.length > 0 ? noteLines.length * 4 + 2 : 0);
+
+  if (wordsY + wordsBlockHeight > CONTENT_BOTTOM_LIMIT) {
+    wordsY = startContinuationPage(false);
+  }
+
+  doc.setFont(fonts.bodyFamily, fonts.bodyNormalStyle);
+  doc.setFontSize(8.5);
   doc.setTextColor(17, 24, 39);
-  const sentenceLines = doc.splitTextToSize(sentence, 182);
   doc.text(sentenceLines, 14, wordsY);
   wordsY += sentenceLines.length * 4.5 + 3;
 
@@ -592,16 +732,14 @@ export async function buildArenaA4Pdf(
     wordsY += 5.5;
   }
 
-  if (input.notes && input.notes.trim()) {
+  if (noteLines.length > 0) {
     doc.setFontSize(8);
     doc.setTextColor(71, 85, 105);
-    const noteLines = doc.splitTextToSize(`Notes : ${input.notes.trim()}`, 182);
     doc.text(noteLines, 14, wordsY);
     wordsY += noteLines.length * 4 + 2;
   }
 
   // --- 7. Bottom section: Payment Conditions + Bank Details (Left) & Stamp/Signature (Right) ---
-  const footerY = 283;
   const targetBottomBaseline = footerY - 5.5; // 277.5mm, crisp clearance above footer banner
 
   interface CondLineSpec {
@@ -728,17 +866,17 @@ export async function buildArenaA4Pdf(
     }
   }
 
-  // Span from first baseline to last baseline
   const baselineSpan = condLinesToDraw
     .slice(0, -1)
     .reduce((sum, item) => sum + item.stepAfter, 0);
 
-  let bottomY = targetBottomBaseline - baselineSpan;
+  const bottomY = targetBottomBaseline - baselineSpan;
+  const footerBlockTopY = includeStampAndSignature ? Math.min(bottomY, footerY - 46) : bottomY;
+
   let pageAddedForFooter = false;
-  if (wordsY + 6 > bottomY) {
-    doc.addPage();
+  if (wordsY + 6 > footerBlockTopY) {
+    startContinuationPage(false);
     pageAddedForFooter = true;
-    bottomY = targetBottomBaseline - baselineSpan;
   }
 
   let condY = bottomY;
@@ -752,7 +890,7 @@ export async function buildArenaA4Pdf(
 
   // Right side: Tampon + Signature bottom-aligned beside conditions above footer (factures uniquement)
   if (includeStampAndSignature) {
-    const effectiveWordsY = pageAddedForFooter ? 20 : wordsY;
+    const effectiveWordsY = pageAddedForFooter ? CONTINUATION_TOP_Y + 3 : wordsY;
     const sigBoxY = Math.max(effectiveWordsY + 4, footerY - 46);
     const stampMaxH = Math.max(28, footerY - 4 - sigBoxY);
     if (stampData) {
@@ -765,23 +903,39 @@ export async function buildArenaA4Pdf(
     }
   }
 
-  // --- 8. Bottom angled footer banner with Phone & Email ---
-  doc.setFillColor(...theme.secondaryRgb);
-  doc.triangle(122, footerY, 210, footerY, 210, 297, 'F');
-  doc.triangle(122, footerY, 110, 297, 210, 297, 'F');
-
-  doc.setFillColor(...theme.primaryRgb);
-  doc.triangle(0, footerY, 134, footerY, 122, 297, 'F');
-  doc.triangle(0, footerY, 0, 297, 122, 297, 'F');
-
+  // --- 8. Bottom angled footer banner on EVERY page + 'page X sur Y' at bottom right when > 1 page ---
+  const totalPages = doc.getNumberOfPages();
   const contactPhone = ctx.legal?.phone || '—';
   const contactEmail = ctx.legal?.email || '—';
+  const [rightTextR, rightTextG, rightTextB] = getFooterRightTextRgb(theme.secondaryRgb);
 
-  doc.setTextColor(255, 255, 255);
-  doc.setFont(fonts.bodyFamily, fonts.bodyNormalStyle);
-  doc.setFontSize(8.5);
-  doc.text(`Tél : ${contactPhone}`, 14, 291.5);
-  doc.text(`Email : ${contactEmail}`, 62, 291.5);
+  for (let pageNum = 1; pageNum <= totalPages; pageNum += 1) {
+    doc.setPage(pageNum);
+
+    doc.setFillColor(...theme.secondaryRgb);
+    doc.triangle(122, footerY, 210, footerY, 210, 297, 'F');
+    doc.triangle(122, footerY, 110, 297, 210, 297, 'F');
+
+    doc.setFillColor(...theme.primaryRgb);
+    doc.triangle(0, footerY, 134, footerY, 122, 297, 'F');
+    doc.triangle(0, footerY, 0, 297, 122, 297, 'F');
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont(fonts.bodyFamily, fonts.bodyNormalStyle);
+    doc.setFontSize(8.5);
+    doc.text(`Tél : ${contactPhone}`, 14, 291.5);
+    const phoneWidth = doc.getTextWidth(`Tél : ${contactPhone}`);
+    const emailX = Math.max(62, 14 + phoneWidth + 6);
+    doc.text(`Email : ${contactEmail}`, emailX, 291.5);
+
+    const pageLabel = formatPageNumberLabel(pageNum, totalPages);
+    if (pageLabel) {
+      doc.setTextColor(rightTextR, rightTextG, rightTextB);
+      doc.setFont(fonts.bodyFamily, fonts.bodySemiBoldStyle);
+      doc.setFontSize(8.5);
+      doc.text(pageLabel, 196, 291.5, { align: 'right' });
+    }
+  }
 
   return { doc, fontsEmbedded: fonts.fontsEmbedded };
 }

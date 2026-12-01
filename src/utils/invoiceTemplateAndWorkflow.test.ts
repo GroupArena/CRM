@@ -401,6 +401,118 @@ test('buildArenaA4Pdf embeds Poppins & Montserrat TrueType fonts on A4 for both 
     }
   );
   assert.equal(partialAddressPdf.fontsEmbedded, true);
+  assert.equal(partialAddressPdf.doc.getNumberOfPages(), 1);
 });
+
+test('buildArenaA4Pdf supports multi-page quotes and invoices when items or notes exceed one page', async () => {
+  const { buildArenaA4Pdf } = await import('./pdfExport');
+
+  const multiItems = Array.from({ length: 18 }, (_, i) => ({
+    label: `Prestation stratégique lot ${i + 1}`,
+    description: `- Livrable détaillé étape ${i + 1}.1\n- Validation comité client ${i + 1}.2`,
+    quantity: i + 1,
+    unitPrice: 250000,
+    lineTotal: (i + 1) * 250000,
+  }));
+  const multiTotal = multiItems.reduce((sum, it) => sum + it.lineTotal, 0);
+
+  const ctx = {
+    entity: {
+      id: 'arena-business-center',
+      name: 'Arena Business Center',
+      slug: 'arena-business-center',
+      description: 'Domiciliation & Bureaux',
+      color: '#19283E',
+      active: true,
+      createdAt: '2026-01-01',
+      updatedAt: '2026-01-01',
+    },
+    legal: {
+      id: 'leg-abc',
+      entityId: 'arena-business-center',
+      entityCode: 'ABC',
+      legalName: 'ARENA BUSINESS CENTER SARL',
+      nif: '1234567890',
+      stat: '9876543210',
+      rcs: '2026B001',
+      address: 'Antananarivo 101',
+      phone: '+261 34 00 000 00',
+      email: 'contact@abc.test',
+      paymentTerms: 'Paiement à réception.\nPénalités de retard applicables.',
+      defaultLegalMentions: 'TVA non applicable',
+      bankAccountHolder: 'ARENA BUSINESS CENTER SARL',
+      bankName: 'BNI Madagascar',
+      iban: 'MG460000500001',
+      bic: 'BNIMGXXX',
+      updatedAt: '2026-01-01',
+    },
+  };
+
+  const multiQuote = await buildArenaA4Pdf(
+    {
+      kind: 'quote',
+      documentNumber: 'DEV-ABC-2026-0088',
+      entityId: 'arena-business-center',
+      issueDate: '2026-12-01',
+      secondaryDate: '2026-12-31',
+      currency: 'MGA',
+      subtotal: multiTotal,
+      total: multiTotal,
+      items: multiItems,
+    },
+    ctx
+  );
+
+  assert.ok(multiQuote.doc.getNumberOfPages() >= 2, 'Multi-item quote should span >= 2 pages');
+
+  const multiInvoice = await buildArenaA4Pdf(
+    {
+      kind: 'invoice',
+      documentNumber: 'FAC-ABC-2026-0088',
+      entityId: 'arena-business-center',
+      issueDate: '2026-12-01',
+      secondaryDate: '2026-12-31',
+      currency: 'MGA',
+      subtotal: multiTotal,
+      total: multiTotal,
+      items: multiItems,
+    },
+    ctx
+  );
+
+  assert.ok(multiInvoice.doc.getNumberOfPages() >= 2, 'Multi-item invoice should span >= 2 pages');
+
+  const longSingleItemInvoice = await buildArenaA4Pdf(
+    {
+      kind: 'invoice',
+      documentNumber: 'FAC-ABC-2026-0089',
+      entityId: 'arena-business-center',
+      issueDate: '2026-12-01',
+      secondaryDate: '2026-12-31',
+      currency: 'MGA',
+      subtotal: 5000000,
+      total: 5000000,
+      items: [
+        {
+          label: 'Programme annuel complet de transformation',
+          description: Array.from(
+            { length: 75 },
+            (_, idx) => `- Module de formation & coaching n°${idx + 1}`
+          ).join('\n'),
+          quantity: 1,
+          unitPrice: 5000000,
+          lineTotal: 5000000,
+        },
+      ],
+    },
+    ctx
+  );
+
+  assert.ok(
+    longSingleItemInvoice.doc.getNumberOfPages() >= 2,
+    'Extra-long single item invoice should span >= 2 pages'
+  );
+});
+
 
 
