@@ -1,11 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clampPageNumber,
+  computeA4PreviewScale,
   formatPageNumberLabel,
   getFooterRightTextHex,
   getFooterRightTextRgb,
   planA4Pages,
 } from './documentPagination';
+
+test('clampPageNumber and computeA4PreviewScale handle multi-page view modes accurately', () => {
+  assert.equal(clampPageNumber(0, 3), 1);
+  assert.equal(clampPageNumber(5, 3), 3);
+  assert.equal(clampPageNumber(2, 3), 2);
+  assert.equal(clampPageNumber(Number.NaN, 2), 1);
+
+  assert.equal(computeA4PreviewScale(900, 794, 'all', 2, 'fit'), 1);
+  const gridScale = computeA4PreviewScale(900, 794, 'grid', 2, 'fit');
+  assert.ok(gridScale > 0.5 && gridScale < 0.65);
+  assert.equal(computeA4PreviewScale(900, 794, 'grid', 1, 'fit'), 1);
+  assert.equal(computeA4PreviewScale(900, 794, 'single', 2, 0.75), 0.75);
+});
 
 test('formatPageNumberLabel omits indicator on single page and formats multi-page French labels', () => {
   assert.equal(formatPageNumberLabel(1, 1), null);

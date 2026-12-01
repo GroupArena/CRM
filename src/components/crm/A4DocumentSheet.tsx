@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Mail, Phone } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Columns2,
+  FileText,
+  Layers,
+  Mail,
+  Phone,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { BrandLogo } from '../ui/BrandLogo';
 import type { Company, Contact, CrmEntity, InvoiceType, LegalSetting } from '../../types';
 import { getEntityInvoiceTheme } from '../../utils/branding';
@@ -15,11 +25,14 @@ import {
 } from '../../utils/billingLogic';
 import { formatCurrency, formatDateFr, sanitizeSafeImageSrc } from '../../utils/crmLogic';
 import {
+  clampPageNumber,
+  computeA4PreviewScale,
   formatPageNumberLabel,
   getFooterRightTextHex,
   planA4Pages,
   type A4ItemSlice,
   type A4PagePlan,
+  type A4PreviewViewMode,
 } from '../../utils/documentPagination';
 import { formatInvoiceAmountInWords } from '../../utils/numberToWordsFr';
 
@@ -149,6 +162,7 @@ export function A4DocumentSheet({
   testId,
 }: A4DocumentData) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const measureRootRef = useRef<HTMLDivElement | null>(null);
   const docHeaderMeasureRef = useRef<HTMLDivElement | null>(null);
   const contHeaderMeasureRef = useRef<HTMLDivElement | null>(null);
@@ -157,7 +171,10 @@ export function A4DocumentSheet({
   const wordsMeasureRef = useRef<HTMLDivElement | null>(null);
   const bottomMeasureRef = useRef<HTMLDivElement | null>(null);
 
-  const [scale, setScale] = useState(1);
+  const [containerWidth, setContainerWidth] = useState(A4_WIDTH_PX);
+  const [viewMode, setViewMode] = useState<A4PreviewViewMode>('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [zoomOverride, setZoomOverride] = useState<'fit' | number>('fit');
 
   const fallbackPlan = useMemo<A4PagePlan[]>(
     () => [
@@ -186,14 +203,14 @@ export function A4DocumentSheet({
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const updateScale = () => {
-      const avail = el.clientWidth;
+    const updateWidth = () => {
+      const avail = Math.max(240, el.clientWidth - 40);
       if (avail > 0) {
-        setScale(Math.min(1, avail / A4_WIDTH_PX));
+        setContainerWidth(avail);
       }
     };
-    updateScale();
-    const obs = new ResizeObserver(updateScale);
+    updateWidth();
+    const obs = new ResizeObserver(updateWidth);
     obs.observe(el);
     return () => obs.disconnect();
   }, []);
@@ -341,12 +358,59 @@ export function A4DocumentSheet({
       recomputePagination();
     });
     obs.observe(measureRoot);
-    return () => obs.disconnect();
+
+    let cancelled = false;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(() => {
+        if (!cancelled) recomputePagination();
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      obs.disconnect();
+    };
   }, [recomputePagination]);
 
   const totalPages = pages.length;
+  const activePage = clampPageNumber(currentPage, totalPages);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  const scale = computeA4PreviewScale(
+    containerWidth,
+    A4_WIDTH_PX,
+    viewMode,
+    totalPages,
+    zoomOverride
+  );
   const scaledW = Math.round(A4_WIDTH_PX * scale);
   const scaledH = Math.round(A4_HEIGHT_PX * scale);
+
+  const goToPage = (targetPage: number) => {
+    const next = clampPageNumber(targetPage, totalPages);
+    setCurrentPage(next);
+    if (viewMode === 'all') {
+      requestAnimationFrame(() => {
+        pageRefs.current[next]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  };
+
+  const handleZoomStep = (delta: number) => {
+    const base = typeof zoomOverride === 'number' ? zoomOverride : scale;
+    const snapped = Math.round((base + delta) * 20) / 20;
+    setZoomOverride(Math.max(0.4, Math.min(1.25, snapped)));
+  };
+
+  const visiblePages =
+    viewMode === 'single'
+      ? pages.filter((p) => p.pageNumber === activePage)
+      : pages;
 
   const renderTopBanner = () => (
     <div className="relative h-10 w-full shrink-0 overflow-hidden">
@@ -720,15 +784,153 @@ export function A4DocumentSheet({
   };
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
-        <span>
-          Format A4 · 210 × 297 mm{totalPages > 1 ? ` · ${totalPages} pages` : ''} (
-          {Math.round(scale * 100)}%)
-        </span>
-        <span className="font-medium text-slate-600">
-          Polices Charte Graphique : Poppins &amp; Montserrat / Gotham
-        </span>
+    <div className="space-y-3">
+      {/* Barre de navigation multi-pages sticky pour visionner l'ensemble des pages */}
+      <div className="sticky -top-2 z-20 rounded-xl border border-slate-200 bg-white/95 backdrop-blur-xs px-3 py-2 shadow-xs flex flex-wrap items-center justify-between gap-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium text-slate-700">
+            Format A4 · {totalPages > 1 ? `${totalPages} pages` : '1 page'}
+          </span>
+
+          {totalPages > 1 && (
+            <div className="flex items-center gap-1 border-l border-slate-200 pl-2">
+              <button
+                type="button"
+                onClick={() => goToPage(activePage - 1)}
+                disabled={activePage <= 1}
+                aria-label="Page précédente"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+
+              {pages.length <= 8 ? (
+                <div className="flex items-center gap-1" role="group" aria-label="Sélection de page">
+                  {pages.map((p) => (
+                    <button
+                      key={p.pageNumber}
+                      type="button"
+                      onClick={() => goToPage(p.pageNumber)}
+                      aria-label={`Aller à la page ${p.pageNumber}`}
+                      aria-current={activePage === p.pageNumber ? 'page' : undefined}
+                      className={`h-7 min-w-7 px-2 rounded-lg text-[11px] font-semibold tabular-nums transition-colors ${
+                        activePage === p.pageNumber
+                          ? 'bg-[#19283E] text-white'
+                          : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {p.pageNumber}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <select
+                  aria-label="Choisir une page"
+                  value={activePage}
+                  onChange={(e) => goToPage(Number(e.target.value))}
+                  className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-800"
+                >
+                  {pages.map((p) => (
+                    <option key={p.pageNumber} value={p.pageNumber}>
+                      Page {p.pageNumber} / {totalPages}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="button"
+                onClick={() => goToPage(activePage + 1)}
+                disabled={activePage >= totalPages}
+                aria-label="Page suivante"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {totalPages > 1 && (
+            <div
+              role="group"
+              aria-label="Mode d'affichage des pages"
+              className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5"
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('all')}
+                aria-pressed={viewMode === 'all'}
+                className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                  viewMode === 'all'
+                    ? 'bg-white text-[#19283E] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Layers className="h-3 w-3 text-[#C9A125]" />
+                Toutes les pages
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('single')}
+                aria-pressed={viewMode === 'single'}
+                className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                  viewMode === 'single'
+                    ? 'bg-white text-[#19283E] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <FileText className="h-3 w-3 text-[#C9A125]" />
+                Page par page
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                aria-pressed={viewMode === 'grid'}
+                className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                  viewMode === 'grid'
+                    ? 'bg-white text-[#19283E] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Columns2 className="h-3 w-3 text-[#C9A125]" />
+                Grille
+              </button>
+            </div>
+          )}
+
+          <div className="inline-flex items-center gap-1 border-l border-slate-200 pl-2">
+            <button
+              type="button"
+              onClick={() => handleZoomStep(-0.15)}
+              aria-label="Zoom arrière"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+            >
+              <ZoomOut className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoomOverride('fit')}
+              title="Réinitialiser le zoom adapté à la fenêtre"
+              className={`h-7 px-2 rounded-lg text-[11px] font-medium tabular-nums border transition-colors ${
+                zoomOverride === 'fit'
+                  ? 'border-[#19283E]/30 bg-slate-100 text-[#19283E]'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {Math.round(scale * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => handleZoomStep(0.15)}
+              aria-label="Zoom avant"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+            >
+              <ZoomIn className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Passe de mesure invisible à taille A4 exacte (794px) pour pagination DOM fidèle */}
@@ -762,71 +964,107 @@ export function A4DocumentSheet({
 
       <div
         ref={containerRef}
-        className="w-full rounded-xl border border-slate-200 bg-slate-100/80 p-3 sm:p-5 flex flex-col items-center gap-5 overflow-hidden"
+        className={`w-full rounded-xl border border-slate-200 bg-slate-100/80 p-3 sm:p-5 overflow-x-auto ${
+          viewMode === 'grid' && totalPages > 1
+            ? 'grid grid-cols-1 md:grid-cols-2 gap-4 items-start justify-items-center'
+            : 'flex flex-col items-center gap-5'
+        }`}
       >
-        {pages.map((page) => {
+        {visiblePages.map((page) => {
           const tableEndsHere = page.showTotals || page.isLastPage;
+          const isGrid = viewMode === 'grid' && totalPages > 1;
           return (
             <div
               key={page.pageNumber}
-              style={{
-                width: `${scaledW}px`,
-                height: `${scaledH}px`,
+              ref={(el) => {
+                pageRefs.current[page.pageNumber] = el;
               }}
-              className="relative shrink-0"
+              className="flex flex-col items-center gap-1.5 shrink-0 scroll-mt-14"
             >
-              <div
-                data-testid={page.isFirstPage ? testId : `${testId ?? 'a4-sheet'}-page-${page.pageNumber}`}
-                data-a4-sheet="true"
-                data-a4-page={page.pageNumber}
-                style={{
-                  width: `${A4_WIDTH_PX}px`,
-                  height: `${A4_HEIGHT_PX}px`,
-                  transform: `scale(${scale})`,
-                  transformOrigin: 'top left',
-                }}
-                className="bg-white shadow-md border border-slate-200 text-slate-900 font-sans flex flex-col justify-between overflow-hidden"
-              >
-                {/* 1. Bandeau supérieur incliné selon la charte entité */}
-                {renderTopBanner()}
-
-                {/* 2. Corps du document A4 */}
-                <div
-                  className={`flex-1 px-11 pt-4 ${
-                    page.isLastPage ? 'pb-2.5' : 'pb-1.5'
-                  } flex flex-col gap-3.5 min-h-0`}
-                >
-                  {page.showDocumentHeader && renderDocumentHeader()}
-                  {page.showContinuationHeader && renderContinuationHeader()}
-
-                  {(page.showTableHeader || page.itemSlices.length > 0) && (
-                    <div
-                      className={
-                        tableEndsHere
-                          ? 'border-b border-slate-500'
-                          : 'border-b border-slate-200'
-                      }
+              {totalPages > 1 && (
+                <div className="w-full flex items-center justify-between text-[11px] font-medium text-slate-500 px-0.5">
+                  <span>
+                    Page {page.pageNumber} sur {totalPages}
+                  </span>
+                  {isGrid && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCurrentPage(page.pageNumber);
+                        setViewMode('single');
+                      }}
+                      className="text-[#19283E] hover:underline"
                     >
-                      <table className="w-full border-collapse text-[12px]">
-                        {page.showTableHeader && <thead>{renderTableHeadRow()}</thead>}
-                        <tbody className="divide-y divide-slate-100">
-                          {page.itemSlices.map((slice) =>
-                            renderItemSliceRow(slice, `p${page.pageNumber}`)
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-
-                  {page.showTotals && renderTotalsBlock()}
-                  {page.showWordsAndNotes && renderWordsBlock()}
-                  {page.showBottomConditions && (
-                    <div className="mt-auto">{renderBottomConditionsBlock()}</div>
+                      Agrandir
+                    </button>
                   )}
                 </div>
+              )}
 
-                {/* 3. Bandeau inférieur incliné avec téléphone, email et pagination si > 1 page */}
-                {renderBottomFooterBanner(page.pageNumber)}
+              <div
+                style={{
+                  width: `${scaledW}px`,
+                  height: `${scaledH}px`,
+                }}
+                className={`relative shrink-0 ${
+                  isGrid && activePage === page.pageNumber
+                    ? 'ring-2 ring-[#C9A125] rounded-xs'
+                    : ''
+                }`}
+              >
+                <div
+                  data-testid={page.isFirstPage ? testId : `${testId ?? 'a4-sheet'}-page-${page.pageNumber}`}
+                  data-a4-sheet="true"
+                  data-a4-page={page.pageNumber}
+                  style={{
+                    width: `${A4_WIDTH_PX}px`,
+                    height: `${A4_HEIGHT_PX}px`,
+                    transform: `scale(${scale})`,
+                    transformOrigin: 'top left',
+                  }}
+                  className="bg-white shadow-md border border-slate-200 text-slate-900 font-sans flex flex-col justify-between overflow-hidden"
+                >
+                  {/* 1. Bandeau supérieur incliné selon la charte entité */}
+                  {renderTopBanner()}
+
+                  {/* 2. Corps du document A4 */}
+                  <div
+                    className={`flex-1 px-11 pt-4 ${
+                      page.isLastPage ? 'pb-2.5' : 'pb-1.5'
+                    } flex flex-col gap-3.5 min-h-0`}
+                  >
+                    {page.showDocumentHeader && renderDocumentHeader()}
+                    {page.showContinuationHeader && renderContinuationHeader()}
+
+                    {(page.showTableHeader || page.itemSlices.length > 0) && (
+                      <div
+                        className={
+                          tableEndsHere
+                            ? 'border-b border-slate-500'
+                            : 'border-b border-slate-200'
+                        }
+                      >
+                        <table className="w-full border-collapse text-[12px]">
+                          {page.showTableHeader && <thead>{renderTableHeadRow()}</thead>}
+                          <tbody className="divide-y divide-slate-100">
+                            {page.itemSlices.map((slice) =>
+                              renderItemSliceRow(slice, `p${page.pageNumber}`)
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {page.showTotals && renderTotalsBlock()}
+                    {page.showWordsAndNotes && renderWordsBlock()}
+                    {page.showBottomConditions && (
+                      <div className="mt-auto">{renderBottomConditionsBlock()}</div>
+                    )}
+                  </div>
+
+                  {/* 3. Bandeau inférieur incliné avec téléphone, email et pagination si > 1 page */}
+                  {renderBottomFooterBanner(page.pageNumber)}
+                </div>
               </div>
             </div>
           );

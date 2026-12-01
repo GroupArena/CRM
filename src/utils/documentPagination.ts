@@ -61,6 +61,33 @@ export function getFooterRightTextHex(secondaryRgb: RgbTuple): string {
   return r === 25 && g === 40 && b === 62 ? '#19283E' : '#FFFFFF';
 }
 
+export type A4PreviewViewMode = 'all' | 'single' | 'grid';
+
+export function clampPageNumber(page: number, totalPages: number): number {
+  const maxPage = Math.max(1, Math.trunc(totalPages || 1));
+  if (!Number.isFinite(page)) return 1;
+  return Math.max(1, Math.min(Math.trunc(page), maxPage));
+}
+
+export function computeA4PreviewScale(
+  availableWidthPx: number,
+  a4WidthPx: number,
+  viewMode: A4PreviewViewMode,
+  totalPages: number,
+  zoomOverride: 'fit' | number = 'fit'
+): number {
+  if (typeof zoomOverride === 'number' && Number.isFinite(zoomOverride)) {
+    return Math.max(0.35, Math.min(1.25, zoomOverride));
+  }
+  const safeAvail = Math.max(200, availableWidthPx);
+  const safeA4 = Math.max(200, a4WidthPx);
+  if (viewMode === 'grid' && totalPages > 1 && safeAvail >= 520) {
+    const colWidth = (safeAvail - 16) / 2;
+    return Math.max(0.35, Math.min(0.65, colWidth / safeA4));
+  }
+  return Math.max(0.35, Math.min(1, safeAvail / safeA4));
+}
+
 function createEmptyPage(pageNumber: number, isFirst: boolean): A4PagePlan {
   return {
     pageNumber,
