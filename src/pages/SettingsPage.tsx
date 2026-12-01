@@ -19,6 +19,7 @@ import {
   PenTool,
   Stamp,
   Landmark,
+  Smartphone,
   Edit2,
   ShieldAlert,
   UserPlus,
@@ -237,6 +238,9 @@ export function SettingsPage() {
         bankAddress: existing.bankAddress ?? '',
         iban: existing.iban ?? '',
         bic: existing.bic ?? '',
+        chequePayableTo: existing.chequePayableTo ?? '',
+        mvolaNumber: existing.mvolaNumber ?? '',
+        orangeMoneyNumber: existing.orangeMoneyNumber ?? '',
         signatureImageUrl: existing.signatureImageUrl ?? '',
         stampImageUrl: existing.stampImageUrl ?? '',
       };
@@ -261,6 +265,9 @@ export function SettingsPage() {
       bankAddress: '',
       iban: '',
       bic: '',
+      chequePayableTo: '',
+      mvolaNumber: '',
+      orangeMoneyNumber: '',
       signatureImageUrl: '',
       stampImageUrl: '',
       updatedAt: new Date().toISOString(),
@@ -1775,6 +1782,73 @@ export function SettingsPage() {
                             type="text"
                             value={draft.bic ?? ''}
                             onChange={(e) => patchLegalDraft(entity.id, { bic: e.target.value })}
+                            className="w-full h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-sans tabular-nums"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Chèque & Mobile Money */}
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+                      <p className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                        <Smartphone className="h-3.5 w-3.5 text-slate-500" />
+                        Paiements par chèque &amp; Mobile Money (affichés en bas de facture)
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="sm:col-span-2">
+                          <label
+                            htmlFor={`legal-cheque-${entity.id}`}
+                            className="block text-[11px] font-medium text-slate-600 mb-1"
+                          >
+                            Chèque à l&apos;ordre de:
+                          </label>
+                          <input
+                            id={`legal-cheque-${entity.id}`}
+                            type="text"
+                            maxLength={200}
+                            placeholder={`ex. ${draft.legalName || entity.name}`}
+                            value={draft.chequePayableTo ?? ''}
+                            onChange={(e) =>
+                              patchLegalDraft(entity.id, { chequePayableTo: e.target.value })
+                            }
+                            className="w-full h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`legal-mvola-${entity.id}`}
+                            className="block text-[11px] font-medium text-slate-600 mb-1"
+                          >
+                            MVola :
+                          </label>
+                          <input
+                            id={`legal-mvola-${entity.id}`}
+                            type="text"
+                            maxLength={80}
+                            placeholder="ex. 034 00 000 00 (Nom titulaire)"
+                            value={draft.mvolaNumber ?? ''}
+                            onChange={(e) =>
+                              patchLegalDraft(entity.id, { mvolaNumber: e.target.value })
+                            }
+                            className="w-full h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-sans tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor={`legal-orange-money-${entity.id}`}
+                            className="block text-[11px] font-medium text-slate-600 mb-1"
+                          >
+                            Orange Money :
+                          </label>
+                          <input
+                            id={`legal-orange-money-${entity.id}`}
+                            type="text"
+                            maxLength={80}
+                            placeholder="ex. 032 00 000 00 (Nom titulaire)"
+                            value={draft.orangeMoneyNumber ?? ''}
+                            onChange={(e) =>
+                              patchLegalDraft(entity.id, { orangeMoneyNumber: e.target.value })
+                            }
                             className="w-full h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-sans tabular-nums"
                           />
                         </div>

@@ -714,6 +714,9 @@ export interface LegalSetting {
   bankAddress?: string;
   iban?: string;
   bic?: string;
+  chequePayableTo?: string;
+  mvolaNumber?: string;
+  orangeMoneyNumber?: string;
   signatureImageUrl?: string;
   stampImageUrl?: string;
   updatedAt: string;

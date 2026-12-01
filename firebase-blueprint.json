@@ -556,6 +556,9 @@
         "bankAddress": { "type": "string", "maxLength": 300 },
         "iban": { "type": "string", "maxLength": 80 },
         "bic": { "type": "string", "maxLength": 40 },
+        "chequePayableTo": { "type": "string", "maxLength": 200 },
+        "mvolaNumber": { "type": "string", "maxLength": 80 },
+        "orangeMoneyNumber": { "type": "string", "maxLength": 80 },
         "signatureImageUrl": { "type": "string", "maxLength": 250000 },
         "stampImageUrl": { "type": "string", "maxLength": 250000 },
         "updatedAt": { "type": "string", "format": "date-time" }

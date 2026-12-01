@@ -619,6 +619,7 @@ service cloud.firestore {
           'id', 'entityId', 'entityCode', 'legalName', 'nif', 'stat', 'rcs', 'vatNumber',
           'address', 'phone', 'email', 'paymentTerms', 'defaultLegalMentions',
           'bankAccountHolder', 'bankName', 'bankAddress', 'iban', 'bic',
+          'chequePayableTo', 'mvolaNumber', 'orangeMoneyNumber',
           'signatureImageUrl', 'stampImageUrl', 'updatedAt'
         ])
         && isValidId(data.id)
@@ -639,6 +640,9 @@ service cloud.firestore {
         && (!('bankAddress' in data) || isValidString(data.bankAddress, 0, 300))
         && (!('iban' in data) || isValidString(data.iban, 0, 80))
         && (!('bic' in data) || isValidString(data.bic, 0, 40))
+        && (!('chequePayableTo' in data) || isValidString(data.chequePayableTo, 0, 200))
+        && (!('mvolaNumber' in data) || isValidString(data.mvolaNumber, 0, 80))
+        && (!('orangeMoneyNumber' in data) || isValidString(data.orangeMoneyNumber, 0, 80))
         && (!('signatureImageUrl' in data) || isSafeImageDataOrUrl(data.signatureImageUrl, 250000))
         && (!('stampImageUrl' in data) || isSafeImageDataOrUrl(data.stampImageUrl, 250000))
         && data.updatedAt is timestamp;

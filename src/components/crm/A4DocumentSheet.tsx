@@ -701,6 +701,24 @@ export function A4DocumentSheet({
                 {legal.bic && <p className="font-sans tabular-nums">BIC: {legal.bic}</p>}
               </div>
             )}
+            {(legal?.chequePayableTo?.trim() ||
+              legal?.mvolaNumber?.trim() ||
+              legal?.orangeMoneyNumber?.trim()) && (
+              <div className="pt-0.5 space-y-0">
+                <p className="font-semibold text-slate-900">• Chèque &amp; Mobile Money:</p>
+                {legal.chequePayableTo?.trim() && (
+                  <p>Chèque à l&apos;ordre de: {legal.chequePayableTo.trim()}</p>
+                )}
+                {legal.mvolaNumber?.trim() && (
+                  <p className="font-sans tabular-nums">MVola : {legal.mvolaNumber.trim()}</p>
+                )}
+                {legal.orangeMoneyNumber?.trim() && (
+                  <p className="font-sans tabular-nums">
+                    Orange Money : {legal.orangeMoneyNumber.trim()}
+                  </p>
+                )}
+              </div>
+            )}
           </>
         )}
       </div>

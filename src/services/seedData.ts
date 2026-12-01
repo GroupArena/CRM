@@ -1404,6 +1404,9 @@ export const DEFAULT_LEGAL_SETTINGS: LegalSetting[] = [
     bankAddress: 'Adresse agence bancaire (à configurer)',
     iban: '',
     bic: '',
+    chequePayableTo: '',
+    mvolaNumber: '',
+    orangeMoneyNumber: '',
     updatedAt: '2026-09-01T08:00:00Z',
   },
   {
@@ -1425,6 +1428,9 @@ export const DEFAULT_LEGAL_SETTINGS: LegalSetting[] = [
     bankAddress: 'Adresse agence bancaire (à configurer)',
     iban: '',
     bic: '',
+    chequePayableTo: '',
+    mvolaNumber: '',
+    orangeMoneyNumber: '',
     updatedAt: '2026-09-01T08:00:00Z',
   },
   {
@@ -1446,6 +1452,9 @@ export const DEFAULT_LEGAL_SETTINGS: LegalSetting[] = [
     bankAddress: 'Adresse agence bancaire (à configurer)',
     iban: '',
     bic: '',
+    chequePayableTo: '',
+    mvolaNumber: '',
+    orangeMoneyNumber: '',
     updatedAt: '2026-09-01T08:00:00Z',
   },
   {
@@ -1467,6 +1476,9 @@ export const DEFAULT_LEGAL_SETTINGS: LegalSetting[] = [
     bankAddress: 'Adresse agence bancaire (à configurer)',
     iban: '',
     bic: '',
+    chequePayableTo: '',
+    mvolaNumber: '',
+    orangeMoneyNumber: '',
     updatedAt: '2026-09-01T08:00:00Z',
   },
 ];

@@ -231,6 +231,9 @@ test('buildArenaA4Pdf embeds Poppins & Montserrat TrueType fonts on A4 for both 
       bankName: 'BNI Madagascar',
       iban: 'MG460000500001',
       bic: 'BNIMGXXX',
+      chequePayableTo: 'IMPROVEO SARL',
+      mvolaNumber: '034 11 222 33 (IMPROVEO)',
+      orangeMoneyNumber: '032 44 555 66 (IMPROVEO)',
       updatedAt: '2026-01-01',
     },
     company: {

@@ -873,6 +873,58 @@ export async function buildArenaA4Pdf(
         });
       }
     }
+
+    const chequeOrder = ctx.legal?.chequePayableTo?.trim();
+    const mvolaNum = ctx.legal?.mvolaNumber?.trim();
+    const orangeNum = ctx.legal?.orangeMoneyNumber?.trim();
+    if (chequeOrder || mvolaNum || orangeNum) {
+      if (condLinesToDraw.length > 0) {
+        condLinesToDraw[condLinesToDraw.length - 1].stepAfter += 1.0;
+      }
+      condLinesToDraw.push({
+        text: '• Chèque & Mobile Money:',
+        bold: true,
+        fontSize: 6.7,
+        color: [17, 24, 39],
+        stepAfter: 3.0,
+      });
+      if (chequeOrder) {
+        const chequeLines = doc.splitTextToSize(`Chèque à l'ordre de: ${chequeOrder}`, 118) as string[];
+        chequeLines.forEach((cLine) => {
+          condLinesToDraw.push({
+            text: cLine,
+            bold: false,
+            fontSize: 6.7,
+            color: [31, 41, 55],
+            stepAfter: 2.9,
+          });
+        });
+      }
+      if (mvolaNum) {
+        const mvolaLines = doc.splitTextToSize(`MVola : ${mvolaNum}`, 118) as string[];
+        mvolaLines.forEach((mLine) => {
+          condLinesToDraw.push({
+            text: mLine,
+            bold: false,
+            fontSize: 6.7,
+            color: [31, 41, 55],
+            stepAfter: 2.9,
+          });
+        });
+      }
+      if (orangeNum) {
+        const omLines = doc.splitTextToSize(`Orange Money : ${orangeNum}`, 118) as string[];
+        omLines.forEach((oLine) => {
+          condLinesToDraw.push({
+            text: oLine,
+            bold: false,
+            fontSize: 6.7,
+            color: [31, 41, 55],
+            stepAfter: 2.9,
+          });
+        });
+      }
+    }
   }
 
   const baselineSpan = condLinesToDraw
