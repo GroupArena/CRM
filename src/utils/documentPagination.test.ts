@@ -173,3 +173,33 @@ test('planA4Pages starts a 44-line first item on Page 1 rather than leaving Page
   assert.equal(pages[1].itemSlices[0].showMainRow, false);
   assert.equal(pages[1].itemSlices[1].itemIndex, 1);
 });
+
+test('planA4Pages fills remaining bottom space on Page 1 with a subsequent multiline item before breaking', () => {
+  const item1Lines = Array.from({ length: 14 }, () => 17); // 238px + 42px = 280px
+  const pages = planA4Pages({
+    firstPageBodyHeight: 1005,
+    contPageBodyHeight: 1005,
+    documentHeaderHeight: 330,
+    continuationHeaderHeight: 28,
+    tableHeaderHeight: 48,
+    // Item 0 uses 430px (total used = 330 + 14 + 48 + 430 = 822px, leaving 183px before 1005px)
+    // Item 1 is 280px total: 183px left can fit baseRowH(42) + 8 lines(136) = 178px (total 1000/1005)
+    itemHeights: [430, 42 + item1Lines.reduce((a, b) => a + b, 0)],
+    itemBaseHeights: [42, 42],
+    descLineHeightsByItem: [[], item1Lines],
+    totalsHeight: 70,
+    wordsHeight: 70,
+    bottomConditionsHeight: 140,
+    sectionGap: 14,
+  });
+
+  assert.equal(pages.length, 2);
+  assert.equal(pages[0].itemSlices.length, 2);
+  assert.equal(pages[0].itemSlices[1].itemIndex, 1);
+  assert.equal(pages[0].itemSlices[1].showMainRow, true);
+  assert.equal(pages[0].itemSlices[1].descStart, 0);
+  assert.equal(pages[0].itemSlices[1].descEnd, 8);
+  assert.equal(pages[1].itemSlices[0].itemIndex, 1);
+  assert.equal(pages[1].itemSlices[0].showMainRow, false);
+  assert.equal(pages[1].itemSlices[0].descStart, 8);
+});

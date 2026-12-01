@@ -27,9 +27,9 @@ import { formatInvoiceAmountInWords } from '../../utils/numberToWordsFr';
 export const A4_WIDTH_PX = 794;
 export const A4_HEIGHT_PX = 1123;
 
-// Usable content height between top banner (40px), bottom banner (48px), and body padding (20px + 12px = 32px)
-// Leaves a small safety clearance above the footer banner.
-const PAGE_BODY_CAPACITY_PX = 988;
+// Usable content height between top banner (40px), bottom banner (48px), and body padding (16px + 6..10px)
+// Fills rows right down above the bottom footer banner without clipping.
+const PAGE_BODY_CAPACITY_PX = 1005;
 const PAGE_SECTION_GAP_PX = 14;
 
 export interface A4LineItem {
@@ -268,13 +268,26 @@ export function A4DocumentSheet({
       const lineEls = rowEl
         ? Array.from(rowEl.querySelectorAll<HTMLElement>('[data-measure-line]'))
         : [];
-      const lineHeights = lineEls.map((el) =>
-        Math.max(6, Math.ceil(el.getBoundingClientRect().height) + 2)
-      );
-      descLineHeightsByItem.push(lineHeights);
+      let lineHeights: number[] = [];
+      let baseRowH = totalRowH;
 
-      const sumLinesH = lineHeights.reduce((sum, h) => sum + h, 0);
-      itemBaseHeights.push(Math.max(32, totalRowH - sumLinesH));
+      if (lineEls.length > 0) {
+        const firstRect = lineEls[0].getBoundingClientRect();
+        const lastRect = lineEls[lineEls.length - 1].getBoundingClientRect();
+        lineHeights = lineEls.map((el, k) => {
+          const rect = el.getBoundingClientRect();
+          if (k === 0) {
+            return Math.max(4, rect.height);
+          }
+          const prevBottom = lineEls[k - 1].getBoundingClientRect().bottom;
+          return Math.max(4, rect.bottom - prevBottom);
+        });
+        const exactLinesSpan = Math.max(0, lastRect.bottom - firstRect.top);
+        baseRowH = Math.max(24, Math.ceil(totalRowH - exactLinesSpan));
+      }
+
+      descLineHeightsByItem.push(lineHeights);
+      itemBaseHeights.push(baseRowH);
     }
 
     const nextPlan = planA4Pages({
@@ -282,7 +295,7 @@ export function A4DocumentSheet({
       contPageBodyHeight: PAGE_BODY_CAPACITY_PX,
       documentHeaderHeight: Math.ceil(docHeaderEl.getBoundingClientRect().height),
       continuationHeaderHeight: Math.ceil(contHeaderEl.getBoundingClientRect().height),
-      tableHeaderHeight: Math.ceil(tableHeaderEl.getBoundingClientRect().height) + 2,
+      tableHeaderHeight: Math.ceil(tableHeaderEl.getBoundingClientRect().height) + 1,
       itemHeights,
       itemBaseHeights,
       descLineHeightsByItem,
@@ -778,7 +791,11 @@ export function A4DocumentSheet({
                 {renderTopBanner()}
 
                 {/* 2. Corps du document A4 */}
-                <div className="flex-1 px-11 pt-5 pb-3 flex flex-col gap-3.5 min-h-0">
+                <div
+                  className={`flex-1 px-11 pt-4 ${
+                    page.isLastPage ? 'pb-2.5' : 'pb-1.5'
+                  } flex flex-col gap-3.5 min-h-0`}
+                >
                   {page.showDocumentHeader && renderDocumentHeader()}
                   {page.showContinuationHeader && renderContinuationHeader()}
 

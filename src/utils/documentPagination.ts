@@ -117,21 +117,18 @@ export function planA4Pages(metrics: A4PaginationMetrics): A4PagePlan[] {
       continue;
     }
 
-    const lineHeights = metrics.descLineHeightsByItem?.[i];
+    const lineHeights = metrics.descLineHeightsByItem?.[i] ?? [];
     const baseRowH = Math.max(24, metrics.itemBaseHeights?.[i] ?? 36);
-    const minFirstLinesH = lineHeights && lineHeights.length > 0 ? lineHeights.slice(0, 3).reduce((s, h) => s + h, 0) : 0;
-    const canStartOnCurrentFirstItem =
-      current.isFirstPage &&
-      current.itemSlices.length === 0 &&
-      Boolean(lineHeights && lineHeights.length > 3) &&
-      used + neededHeader + baseRowH + minFirstLinesH <= capacity;
+    const hasLineHeights = lineHeights.length > 0;
+    const firstLineH = hasLineHeights ? Math.max(4, lineHeights[0] ?? 14) : 0;
+    const canStartMultilineOnCurrentPage =
+      hasLineHeights && used + neededHeader + baseRowH + firstLineH <= capacity;
 
-    // If the whole item fits cleanly on a fresh continuation page, move it intact
-    // (unless it is the very first item on Page 1 and can meaningfully start on Page 1).
+    // If the item has no splittable description lines, or cannot fit even its header + 1st line
+    // on the current page while fitting intact on a fresh continuation page, move it intact.
     if (
-      (!canStartOnCurrentFirstItem && itemH <= maxFreshContTableHeight) ||
-      !lineHeights ||
-      lineHeights.length === 0
+      !hasLineHeights ||
+      (!canStartMultilineOnCurrentPage && itemH <= maxFreshContTableHeight)
     ) {
       const pageHasContent = current.isFirstPage || current.itemSlices.length > 0;
       if (pageHasContent) {
@@ -143,12 +140,12 @@ export function planA4Pages(metrics: A4PaginationMetrics): A4PagePlan[] {
       continue;
     }
 
-    // Extra-long item exceeding a single page: split its formatted description lines cleanly
+    // Multiline item: fill remaining space on current page right down to capacity before breaking
     let lineCursor = 0;
     let firstSliceOfItem = true;
     while (lineCursor < lineHeights.length) {
       const headerNeededHere = current.showTableHeader ? 0 : tableHeaderH;
-      const contRowOverhead = 36;
+      const contRowOverhead = Math.max(38, baseRowH - 4);
       const minEntryHeight = firstSliceOfItem
         ? baseRowH + (lineHeights[lineCursor] ?? 16)
         : (lineHeights[lineCursor] ?? 16) + contRowOverhead;

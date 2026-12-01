@@ -298,7 +298,7 @@ export async function buildArenaA4Pdf(
   });
 
   const footerY = 283;
-  const CONTENT_BOTTOM_LIMIT = 274;
+  const CONTENT_BOTTOM_LIMIT = 279;
   const CONTINUATION_TOP_Y = 23;
   const currencyLabel = input.currency === 'MGA' ? 'Ariary' : input.currency;
   const clientTitle = ctx.company?.legalName || ctx.contact?.fullName || 'Client';
@@ -541,21 +541,19 @@ export async function buildArenaA4Pdf(
 
     const labelBlockHeight = descLines.length * 4.5 + 0.5;
     const totalItemHeight = Math.max(10, labelBlockHeight + estimatedDescHeight + 4);
-    const canStartMultilineOnPage1 =
-      idx === 0 &&
-      doc.getNumberOfPages() === 1 &&
-      formattedLines.length > 3 &&
-      tableY + labelBlockHeight + 14 <= CONTENT_BOTTOM_LIMIT;
+    const canStartMultilineOnCurrentPage =
+      formattedLines.length > 0 && tableY + labelBlockHeight + 5.5 <= CONTENT_BOTTOM_LIMIT;
 
     if (tableY + totalItemHeight > CONTENT_BOTTOM_LIMIT) {
       if (
-        (!canStartMultilineOnPage1 && totalItemHeight <= freshContTableCapacity) ||
-        tableY + labelBlockHeight + 6 > CONTENT_BOTTOM_LIMIT
+        (!canStartMultilineOnCurrentPage && totalItemHeight <= freshContTableCapacity) ||
+        tableY + labelBlockHeight + 5.5 > CONTENT_BOTTOM_LIMIT
       ) {
         if (idx > 0) {
+          const sepY = Math.min(tableY - 1, CONTENT_BOTTOM_LIMIT + 1);
           doc.setDrawColor(203, 213, 225);
           doc.setLineWidth(0.25);
-          doc.line(14, tableY - 1, 196, tableY - 1);
+          doc.line(14, sepY, 196, sepY);
         }
         tableY = startContinuationPage(true);
       }
@@ -577,7 +575,9 @@ export async function buildArenaA4Pdf(
       doc.setTextColor(100, 116, 139);
       for (const fLine of formattedLines) {
         if (fLine.kind === 'blank') {
-          descY += 2.2;
+          if (descY + 2.2 <= CONTENT_BOTTOM_LIMIT) {
+            descY += 2.2;
+          }
           continue;
         }
         const indentX = 43 + (fLine.indentLevel > 0 ? 3 : 0);
@@ -597,13 +597,21 @@ export async function buildArenaA4Pdf(
           wrapped = doc.splitTextToSize(fLine.content, availableWidth);
         }
 
-        const lineStep = Math.max(1, wrapped.length) * 3.6;
-        if (descY + lineStep > CONTENT_BOTTOM_LIMIT) {
+        const lineCount = Math.max(1, wrapped.length);
+        const lastBaselineY = descY + (lineCount - 1) * 3.6;
+        const lineStep = lineCount * 3.6;
+        if (lastBaselineY + 1.4 > CONTENT_BOTTOM_LIMIT) {
           doc.setDrawColor(203, 213, 225);
           doc.setLineWidth(0.25);
-          doc.line(14, descY + 1, 196, descY + 1);
+          doc.line(14, Math.min(descY + 0.5, CONTENT_BOTTOM_LIMIT), 196, Math.min(descY + 0.5, CONTENT_BOTTOM_LIMIT));
           tableY = startContinuationPage(true);
-          descY = tableY;
+
+          doc.setFont(fonts.bodyFamily, fonts.bodyNormalStyle);
+          doc.setFontSize(7.5);
+          doc.setTextColor(148, 163, 184);
+          const suiteLines = doc.splitTextToSize(`${item.label} (suite)`, 76) as string[];
+          doc.text(suiteLines, 43, tableY);
+          descY = tableY + suiteLines.length * 3.8 + 0.6;
           doc.setFontSize(7.5);
           doc.setTextColor(100, 116, 139);
         }
@@ -626,11 +634,12 @@ export async function buildArenaA4Pdf(
     tableY = Math.max(tableY + 10, descY + 4);
   }
 
-  // Bottom border under items
+  // Bottom border under items (clamped above footer banner)
+  const finalBorderY = Math.min(tableY, CONTENT_BOTTOM_LIMIT + 1);
   doc.setDrawColor(100, 116, 139);
   doc.setLineWidth(0.35);
-  doc.line(14, tableY, 196, tableY);
-  tableY += 6;
+  doc.line(14, finalBorderY, 196, finalBorderY);
+  tableY = finalBorderY + 6;
 
   // Check overflow for totals block
   const totalsHeight = (isDeposit || isBalance ? 11.5 : 0) + 11;
