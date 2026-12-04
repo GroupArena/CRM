@@ -571,4 +571,63 @@ test('Super Admin password management permissions, validation, and Firestore met
   assert.equal('passwordUpdatedAt' in withResetMeta, false);
 });
 
+test('normalizeProductForWrite handles discount products (% and fixed) and strips stale discountPercentage on items', () => {
+  const baseProduct: Product = {
+    id: 'prod-disc-1',
+    lineType: 'discount',
+    discountPercentage: 12.5,
+    name: 'Remise partenaire',
+    sku: 'REM-PART-12',
+    description: 'Partenariat annuel',
+    folder: 'Offres & Remises',
+    category: 'Remises & Offres',
+    customProperties: [],
+    price: 9999,
+    unitCost: 500,
+    pricingType: 'tiered',
+    pricingTiers: [{ minQty: 1, maxQty: 5, unitPrice: 100 }],
+    billingFrequency: 'monthly',
+    billingDurationUnit: 'months',
+    billingDurationCount: 6,
+    currency: 'MGA',
+    unit: 'remise',
+    vatRate: 0,
+    imageUrl: '',
+    productUrl: '',
+    active: true,
+    entityIds: [],
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+  };
+
+  const pctDisc = normalizeProductForWrite(baseProduct);
+  assert.equal(pctDisc.lineType, 'discount');
+  assert.equal(pctDisc.discountPercentage, 12.5);
+  assert.equal(pctDisc.price, 0);
+  assert.equal(pctDisc.unitCost, 0);
+  assert.equal(pctDisc.pricingType, 'fixed');
+  assert.deepEqual(pctDisc.pricingTiers, []);
+  assert.equal(pctDisc.billingFrequency, 'one_time');
+  assert.equal('billingDurationCount' in pctDisc, false);
+
+  const fixedDisc = normalizeProductForWrite({
+    ...baseProduct,
+    discountPercentage: undefined,
+    price: 75000,
+  });
+  assert.equal(fixedDisc.lineType, 'discount');
+  assert.equal('discountPercentage' in fixedDisc, false);
+  assert.equal(fixedDisc.price, 75000);
+
+  const normalItem = normalizeProductForWrite({
+    ...baseProduct,
+    lineType: 'item',
+    price: 200000,
+  });
+  assert.equal(normalItem.lineType, 'item');
+  assert.equal('discountPercentage' in normalItem, false);
+  assert.equal(normalItem.price, 200000);
+});
+
+
 

@@ -420,6 +420,8 @@ export interface Product {
   folder: string;
   category: string;
   customProperties: ProductCustomProperty[];
+  lineType?: DocumentLineType;
+  discountPercentage?: number;
   price: number;
   unitCost: number;
   pricingType: ProductPricingType;
@@ -485,11 +487,15 @@ export interface Quote {
   updatedAt: string;
 }
 
+export type DocumentLineType = 'item' | 'discount';
+
 export interface QuoteItem {
   id: string;
   quoteId: string;
   entityId: string;
   productId?: string;
+  lineType?: DocumentLineType;
+  discountPercentage?: number;
   label: string;
   description: string;
   quantity: number;
@@ -575,6 +581,8 @@ export interface InvoiceItem {
   invoiceId: string;
   entityId: string;
   productId?: string;
+  lineType?: DocumentLineType;
+  discountPercentage?: number;
   label: string;
   description: string;
   quantity: number;

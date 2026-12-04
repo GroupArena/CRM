@@ -11,6 +11,7 @@ import {
   Repeat,
   FolderTree,
   CheckCircle2,
+  Tag,
 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { useAuth } from '../hooks/useAuth';
@@ -21,7 +22,7 @@ import {
   type ProductBillingFrequency,
   type ProductPricingType,
 } from '../types';
-import { computeProductMargin } from '../utils/billingLogic';
+import { computeProductMargin, isDiscountProduct } from '../utils/billingLogic';
 import {
   formatCurrency,
   PRODUCT_ACCESS_DENIED_MESSAGE,
@@ -53,7 +54,7 @@ export function ProductsPage() {
 
   const [entityFilter, setEntityFilter] = useState('all');
   const [folderFilter, setFolderFilter] = useState('all');
-  const [pricingFilter, setPricingFilter] = useState<'all' | ProductPricingType>('all');
+  const [pricingFilter, setPricingFilter] = useState<'all' | ProductPricingType | 'discount'>('all');
   const [freqFilter, setFreqFilter] = useState<'all' | ProductBillingFrequency>('all');
   const [localSearch, setLocalSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
@@ -90,7 +91,11 @@ export function ProductsPage() {
         if (folderFilter !== 'all' && (p.folder || 'Catalogue général') !== folderFilter) {
           return false;
         }
-        if (pricingFilter !== 'all' && p.pricingType !== pricingFilter) return false;
+        if (pricingFilter === 'discount') {
+          if (!isDiscountProduct(p)) return false;
+        } else if (pricingFilter !== 'all') {
+          if (isDiscountProduct(p) || p.pricingType !== pricingFilter) return false;
+        }
         if (freqFilter !== 'all' && p.billingFrequency !== freqFilter) return false;
         if (query) {
           const customHay = (p.customProperties || [])
@@ -248,12 +253,15 @@ export function ProductsPage() {
         <select
           aria-label="Filtrer par tarification"
           value={pricingFilter}
-          onChange={(e) => setPricingFilter(e.target.value as 'all' | ProductPricingType)}
+          onChange={(e) =>
+            setPricingFilter(e.target.value as 'all' | ProductPricingType | 'discount')
+          }
           className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm"
         >
           <option value="all">Toutes tarifications</option>
           <option value="fixed">Tarification fixe</option>
           <option value="tiered">Tarification échelonnée</option>
+          <option value="discount">Offres &amp; Remises</option>
         </select>
 
         <select
@@ -295,6 +303,11 @@ export function ProductsPage() {
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {filteredProducts.map((p) => {
+                  const isDiscount = isDiscountProduct(p);
+                  const hasPctDiscount =
+                    isDiscount &&
+                    p.discountPercentage !== undefined &&
+                    p.discountPercentage !== null;
                   const margin = computeProductMargin(p.price, p.unitCost ?? 0);
                   const safeImageSrc = sanitizeSafeImageSrc(p.imageUrl);
                   const safeProductUrl = sanitizeSafeHttpUrl(p.productUrl);
@@ -306,10 +319,19 @@ export function ProductsPage() {
                           .map((id) => entities.find((e) => e.id === id)?.name ?? id)
                           .join(', ');
                   return (
-                    <tr key={p.id} className="hover:bg-slate-50/70">
+                    <tr
+                      key={p.id}
+                      className={isDiscount ? 'bg-amber-50/35 hover:bg-amber-50/60' : 'hover:bg-slate-50/70'}
+                    >
                       <td className="py-3 px-3.5">
                         <div className="flex items-center gap-3">
-                          <div className="h-10 w-10 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0">
+                          <div
+                            className={`h-10 w-10 rounded-lg border flex items-center justify-center overflow-hidden shrink-0 ${
+                              isDiscount
+                                ? 'border-[#C9A125]/50 bg-amber-50'
+                                : 'border-slate-200 bg-slate-50'
+                            }`}
+                          >
                             {showImg && safeImageSrc ? (
                               <img
                                 src={safeImageSrc}
@@ -320,6 +342,8 @@ export function ProductsPage() {
                                 }
                                 className="h-full w-full object-cover"
                               />
+                            ) : isDiscount ? (
+                              <Tag className="h-4 w-4 text-[#AD7300]" />
                             ) : (
                               <Package className="h-4 w-4 text-slate-400" />
                             )}
@@ -332,6 +356,12 @@ export function ProductsPage() {
                               >
                                 {p.name}
                               </Link>
+                              {isDiscount && (
+                                <span className="inline-flex items-center gap-1 rounded border border-[#C9A125]/50 bg-[#C9A125]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#AD7300]">
+                                  <Tag className="h-2.5 w-2.5" />
+                                  Offre de réduction
+                                </span>
+                              )}
                               {!p.active && (
                                 <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
                                   Inactif
@@ -370,32 +400,68 @@ export function ProductsPage() {
                         <div className="text-[11px] text-slate-500 mt-0.5">{entityLabel}</div>
                       </td>
                       <td className="py-3 px-3 text-right font-sans tabular-nums whitespace-nowrap">
-                        <div className="font-semibold text-slate-900">
-                          {formatCurrency(p.price, p.currency)}
-                        </div>
-                        <div className="text-[11px] text-slate-500">/ {p.unit}</div>
+                        {isDiscount ? (
+                          <>
+                            <div className="font-semibold text-[#AD7300]">
+                              {hasPctDiscount
+                                ? `-${p.discountPercentage} %`
+                                : `-${formatCurrency(p.price, p.currency)}`}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {hasPctDiscount ? 'sur sous-total brut' : `/ ${p.unit}`}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="font-semibold text-slate-900">
+                              {formatCurrency(p.price, p.currency)}
+                            </div>
+                            <div className="text-[11px] text-slate-500">/ {p.unit}</div>
+                          </>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-right font-sans tabular-nums whitespace-nowrap">
-                        <div className="text-xs text-slate-600">
-                          Coût : {formatCurrency(p.unitCost ?? 0, p.currency)}
-                        </div>
-                        <div
-                          className={`text-xs font-semibold ${
-                            margin.unitMargin >= 0 ? 'text-emerald-700' : 'text-red-700'
-                          }`}
-                        >
-                          +{formatCurrency(margin.unitMargin, p.currency)} ({margin.marginRate}%)
-                        </div>
+                        {isDiscount ? (
+                          <div className="text-xs font-medium text-amber-800">
+                            Déduction commerciale
+                          </div>
+                        ) : (
+                          <>
+                            <div className="text-xs text-slate-600">
+                              Coût : {formatCurrency(p.unitCost ?? 0, p.currency)}
+                            </div>
+                            <div
+                              className={`text-xs font-semibold ${
+                                margin.unitMargin >= 0 ? 'text-emerald-700' : 'text-red-700'
+                              }`}
+                            >
+                              +{formatCurrency(margin.unitMargin, p.currency)} ({margin.marginRate}%)
+                            </div>
+                          </>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-xs text-slate-600">
-                        <div className="font-medium text-slate-800">
-                          {p.pricingType === 'tiered'
-                            ? `Échelonnée (${p.pricingTiers?.length || 0} paliers)`
-                            : 'Tarif fixe'}
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          {formatBillingBadge(p)}
-                        </div>
+                        {isDiscount ? (
+                          <>
+                            <div className="font-medium text-amber-900">
+                              {hasPctDiscount ? 'Remise (%)' : 'Remise (montant fixe)'}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              Devis &amp; Factures
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="font-medium text-slate-800">
+                              {p.pricingType === 'tiered'
+                                ? `Échelonnée (${p.pricingTiers?.length || 0} paliers)`
+                                : 'Tarif fixe'}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {formatBillingBadge(p)}
+                            </div>
+                          </>
+                        )}
                       </td>
                       <td className="py-3 px-3.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1">

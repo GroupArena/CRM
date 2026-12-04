@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocFromServer,
@@ -394,8 +395,43 @@ async function seedMissingCollectionDefaults<T extends { id: string }>(
 }
 
 export async function saveProductDoc(product: Product, isNew: boolean): Promise<void> {
+  if (!db) throw new Error('Firestore non initialisé.');
   const payload = normalizeProductForWrite(product);
-  await saveStandardDoc('products', payload, isNew);
+  const ref = doc(db, 'products', payload.id);
+  const clean: Record<string, unknown> = { ...payload };
+  delete clean.createdAt;
+  delete clean.updatedAt;
+  for (const key of Object.keys(clean)) {
+    if (clean[key] === undefined) delete clean[key];
+  }
+  let effectiveOp: OperationType = isNew ? OperationType.CREATE : OperationType.UPDATE;
+  try {
+    let shouldCreate = isNew;
+    if (!shouldCreate) {
+      const existingSnap = await getDoc(ref);
+      if (!existingSnap.exists()) {
+        shouldCreate = true;
+        effectiveOp = OperationType.CREATE;
+      }
+    }
+    if (shouldCreate) {
+      await setDoc(ref, {
+        ...clean,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        ...clean,
+        ...(!('sku' in clean) ? { sku: deleteField() } : {}),
+        ...(!('discountPercentage' in clean) ? { discountPercentage: deleteField() } : {}),
+        ...(!('billingDurationCount' in clean) ? { billingDurationCount: deleteField() } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, effectiveOp, `products/${payload.id}`);
+  }
 }
 
 export async function deleteProductDoc(productId: string): Promise<void> {

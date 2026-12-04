@@ -179,23 +179,53 @@ export function normalizeProductForWrite(
   product: Product
 ): Record<string, unknown> & { id: string } {
   const cleanSku = (product.sku || '').trim();
+  const isDiscount = product.lineType === 'discount';
+  const hasDiscountPct =
+    isDiscount &&
+    product.discountPercentage !== undefined &&
+    product.discountPercentage !== null &&
+    Number.isFinite(Number(product.discountPercentage));
+
   const payload: Record<string, unknown> & { id: string } = {
     ...product,
+    lineType: isDiscount ? 'discount' : 'item',
     folder: (product.folder || '').trim(),
     imageUrl: (product.imageUrl || '').trim(),
     productUrl: (product.productUrl || '').trim(),
     customProperties: (product.customProperties || [])
       .filter((prop) => prop.key.trim().length > 0)
       .map((prop) => ({ key: prop.key.trim(), value: prop.value.trim() })),
-    pricingTiers: (product.pricingTiers || []).map((tier) => ({
-      minQty: Math.max(1, Number(tier.minQty) || 1),
-      maxQty:
-        tier.maxQty === undefined || tier.maxQty === null || Number.isNaN(Number(tier.maxQty))
-          ? null
-          : Number(tier.maxQty),
-      unitPrice: Math.max(0, Number(tier.unitPrice) || 0),
-    })),
+    pricingTiers: isDiscount
+      ? []
+      : (product.pricingTiers || []).map((tier) => ({
+          minQty: Math.max(1, Number(tier.minQty) || 1),
+          maxQty:
+            tier.maxQty === undefined || tier.maxQty === null || Number.isNaN(Number(tier.maxQty))
+              ? null
+              : Number(tier.maxQty),
+          unitPrice: Math.max(0, Number(tier.unitPrice) || 0),
+        })),
   };
+
+  if (isDiscount) {
+    payload.unitCost = 0;
+    payload.pricingType = 'fixed';
+    payload.billingFrequency = 'one_time';
+    payload.billingDurationUnit = 'unlimited';
+    delete payload.billingDurationCount;
+    if (hasDiscountPct) {
+      payload.discountPercentage = Math.max(
+        0,
+        Math.min(100, Math.round((Number(product.discountPercentage) + Number.EPSILON) * 100) / 100)
+      );
+      payload.price = 0;
+    } else {
+      delete payload.discountPercentage;
+      payload.price = Math.max(0, Math.round((Number(product.price) || 0) * 100) / 100);
+    }
+  } else {
+    delete payload.discountPercentage;
+  }
 
   if (cleanSku) {
     payload.sku = cleanSku;
@@ -204,6 +234,7 @@ export function normalizeProductForWrite(
   }
 
   if (
+    isDiscount ||
     product.billingDurationCount === undefined ||
     product.billingDurationCount === null ||
     Number.isNaN(Number(product.billingDurationCount))

@@ -1,13 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, FileEdit, Plus, Trash2 } from 'lucide-react';
+import { Eye, FileEdit, Plus, Tag, Trash2 } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { A4DocumentSheet } from './A4DocumentSheet';
 import { useCrm } from '../../context/CrmContext';
 import { QUOTE_STATUSES, SUPPORTED_CURRENCIES, type Quote, type QuoteStatus } from '../../types';
 import {
   addDaysToDateIso,
+  buildDocumentLineFromProduct,
   computeDocumentTotals,
   computeEuroConversion,
+  EARLY_BIRD_DEFAULT_LABEL,
+  formatCatalogProductOptionLabel,
+  isDiscountLine,
+  isDiscountProduct,
   resolveProductUnitPrice,
   type LineInput,
 } from '../../utils/billingLogic';
@@ -82,6 +87,16 @@ export function QuoteFormModal({
     [products, entityId]
   );
 
+  const entityServiceProducts = useMemo(
+    () => entityProducts.filter((p) => !isDiscountProduct(p)),
+    [entityProducts]
+  );
+
+  const entityDiscountProducts = useMemo(
+    () => entityProducts.filter((p) => isDiscountProduct(p)),
+    [entityProducts]
+  );
+
   useEffect(() => {
     if (!open) {
       initializedFormKeyRef.current = null;
@@ -116,6 +131,8 @@ export function QuoteFormModal({
         .map((i) => ({
           id: i.id,
           productId: i.productId,
+          lineType: i.lineType,
+          discountPercentage: i.discountPercentage,
           label: i.label,
           description: i.description,
           quantity: i.quantity,
@@ -173,22 +190,32 @@ export function QuoteFormModal({
   const addProductLine = (productIdToAdd?: string) => {
     const prod = products.find((p) => p.id === (productIdToAdd || selectedCatalogId));
     const nextLine: LineInput = prod
-      ? {
-          id: `ql-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-          productId: prod.id,
-          label: prod.name,
-          description: prod.description,
-          quantity: 1,
-          unitPrice: resolveProductUnitPrice(prod, 1),
-          vatRate: 0,
-          orderIndex: lines.length,
-        }
+      ? buildDocumentLineFromProduct(prod, lines.length, 'ql')
       : {
           id: `ql-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
           label: 'Nouvelle ligne',
           description: '',
           quantity: 1,
           unitPrice: 150000,
+          vatRate: 0,
+          orderIndex: lines.length,
+        };
+    setLines((prev) => [...prev, nextLine]);
+  };
+
+  const addEarlyBirdLine = () => {
+    const earlyBirdCatalog = entityDiscountProducts.find((p) =>
+      p.name.toLowerCase().includes('early bird')
+    );
+    const nextLine: LineInput = earlyBirdCatalog
+      ? buildDocumentLineFromProduct(earlyBirdCatalog, lines.length, 'ql-eb')
+      : {
+          id: `ql-eb-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          lineType: 'discount',
+          label: EARLY_BIRD_DEFAULT_LABEL,
+          description: '',
+          quantity: 1,
+          unitPrice: 0,
           vatRate: 0,
           orderIndex: lines.length,
         };
@@ -219,6 +246,11 @@ export function QuoteFormModal({
     e.preventDefault();
     if (!entityId || !contactId || lines.length === 0) {
       setErrorMsg('Veuillez sélectionner un contact, une entité et au moins une ligne.');
+      setActiveTab('form');
+      return;
+    }
+    if (lines.every((l) => isDiscountLine(l))) {
+      setErrorMsg("Veuillez ajouter au moins une ligne de prestation en plus de l'offre de réduction.");
       setActiveTab('form');
       return;
     }
@@ -506,20 +538,32 @@ export function QuoteFormModal({
             <span className="text-xs font-semibold text-slate-800">
               Lignes de prestation ({lines.length})
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <select
                 aria-label="Choisir un produit du catalogue"
                 value={selectedCatalogId}
                 onChange={(e) => setSelectedCatalogId(e.target.value)}
-                className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs max-w-[230px]"
+                className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs max-w-[260px]"
               >
                 <option value="">Ligne personnalisée...</option>
-                {entityProducts.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} — {formatCurrency(p.price, p.currency)}
-                    {p.pricingType === 'tiered' ? ' (échelonné)' : ''}
-                  </option>
-                ))}
+                {entityServiceProducts.length > 0 && (
+                  <optgroup label="Prestations &amp; Produits">
+                    {entityServiceProducts.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {formatCatalogProductOptionLabel(p, formatCurrency)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {entityDiscountProducts.length > 0 && (
+                  <optgroup label="Offres &amp; Remises (base)">
+                    {entityDiscountProducts.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {formatCatalogProductOptionLabel(p, formatCurrency)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
               <button
                 type="button"
@@ -528,6 +572,14 @@ export function QuoteFormModal({
               >
                 <Plus className="h-3.5 w-3.5" />
                 Ajouter ligne
+              </button>
+              <button
+                type="button"
+                onClick={addEarlyBirdLine}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#C9A125]/60 bg-[#C9A125]/15 px-3 text-xs font-semibold text-[#19283E] hover:bg-[#C9A125]/25 whitespace-nowrap"
+              >
+                <Tag className="h-3.5 w-3.5 text-[#AD7300]" />
+                Offre early bird
               </button>
             </div>
           </div>
@@ -542,38 +594,80 @@ export function QuoteFormModal({
               <div className="hidden sm:grid grid-cols-12 gap-2 px-2 text-[11px] font-medium text-slate-500">
                 <span className="col-span-5">Désignation &amp; détails</span>
                 <span className="col-span-2">Qté</span>
-                <span className="col-span-2">Prix unitaire</span>
+                <span className="col-span-2">Prix unitaire / Remise</span>
                 <span className="col-span-2 text-right">Total ligne</span>
                 <span className="col-span-1" />
               </div>
 
               <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                 {lines.map((line, idx) => {
+                  const isDiscount = isDiscountLine(line);
+                  const isPctDiscount = isDiscount && line.discountPercentage !== undefined;
                   const linkedProd = line.productId
                     ? products.find((p) => p.id === line.productId)
                     : undefined;
-                  const lineTotal = (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0);
+                  const resolvedLine = totals.lines[idx];
+                  const lineTotal =
+                    resolvedLine?.lineTotal ??
+                    (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0);
                   return (
                     <div
                       key={line.id}
-                      className="grid grid-cols-12 gap-2 items-start bg-white rounded-lg border border-slate-200 p-2"
+                      className={`grid grid-cols-12 gap-2 items-start rounded-lg border p-2 ${
+                        isDiscount
+                          ? 'border-[#C9A125]/50 bg-amber-50/50'
+                          : 'border-slate-200 bg-white'
+                      }`}
                     >
                       <div className="col-span-12 sm:col-span-5 space-y-1">
+                        {isDiscount && (
+                          <div className="flex items-center justify-between gap-2 pb-0.5">
+                            <span className="inline-flex items-center gap-1 rounded bg-[#C9A125]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#AD7300]">
+                              <Tag className="h-2.5 w-2.5" />
+                              Offre de réduction
+                            </span>
+                            <select
+                              aria-label="Mode de réduction"
+                              value={isPctDiscount ? 'percent' : 'amount'}
+                              onChange={(e) => {
+                                if (e.target.value === 'percent') {
+                                  updateLine(idx, {
+                                    quantity: 1,
+                                    discountPercentage: line.discountPercentage ?? 10,
+                                  });
+                                } else {
+                                  updateLine(idx, {
+                                    discountPercentage: undefined,
+                                    unitPrice: resolvedLine?.unitPrice ?? line.unitPrice ?? 0,
+                                  });
+                                }
+                              }}
+                              className="h-6 rounded border border-[#C9A125]/50 bg-white px-1.5 text-[11px] font-medium text-slate-700"
+                            >
+                              <option value="amount">Montant ({currency})</option>
+                              <option value="percent">% remise</option>
+                            </select>
+                          </div>
+                        )}
                         <input
                           type="text"
                           aria-label="Désignation ligne"
                           value={line.label}
                           onChange={(e) => updateLine(idx, { label: e.target.value })}
                           placeholder="Désignation"
-                          className="w-full h-8 rounded border border-slate-200 px-2 text-xs font-medium"
+                          className="w-full h-8 rounded border border-slate-200 bg-white px-2 text-xs font-medium"
                         />
                         <textarea
                           rows={2}
                           aria-label="Détails de la ligne"
                           value={line.description ?? ''}
                           onChange={(e) => updateLine(idx, { description: e.target.value })}
-                          placeholder="Détails de la prestation (optionnel)"
-                          className="w-full rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-600 leading-snug resize-y"
+                          placeholder={
+                            isDiscount
+                              ? "Conditions de l'offre (optionnel)"
+                              : 'Détails de la prestation (optionnel)'
+                          }
+                          className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600 leading-snug resize-y"
                         />
                         {linkedProd?.pricingType === 'tiered' && (
                           <p className="text-[10px] text-[#AD7300] font-medium">
@@ -585,24 +679,52 @@ export function QuoteFormModal({
                         <input
                           type="number"
                           min="1"
+                          disabled={isPctDiscount}
                           aria-label="Quantité"
-                          value={line.quantity}
+                          value={isPctDiscount ? 1 : line.quantity}
                           onChange={(e) => updateLine(idx, { quantity: Number(e.target.value) || 0 })}
-                          className="w-full h-8 rounded border border-slate-200 px-2 text-xs tabular-nums"
+                          className="w-full h-8 rounded border border-slate-200 bg-white px-2 text-xs tabular-nums disabled:bg-slate-100 disabled:text-slate-500"
                         />
                       </div>
                       <div className="col-span-4 sm:col-span-2">
-                        <input
-                          type="number"
-                          min="0"
-                          step="1"
-                          aria-label="Prix unitaire"
-                          value={line.unitPrice}
-                          onChange={(e) => updateLine(idx, { unitPrice: Number(e.target.value) || 0 })}
-                          className="w-full h-8 rounded border border-slate-200 px-2 text-xs tabular-nums"
-                        />
+                        {isPctDiscount ? (
+                          <div className="relative">
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.5"
+                              aria-label="Pourcentage de réduction"
+                              value={line.discountPercentage ?? 0}
+                              onChange={(e) =>
+                                updateLine(idx, {
+                                  discountPercentage: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                                })
+                              }
+                              className="w-full h-8 rounded border border-slate-200 bg-white pl-2 pr-6 text-xs tabular-nums"
+                            />
+                            <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-500">
+                              %
+                            </span>
+                          </div>
+                        ) : (
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            aria-label={isDiscount ? 'Montant de réduction' : 'Prix unitaire'}
+                            value={line.unitPrice}
+                            onChange={(e) => updateLine(idx, { unitPrice: Number(e.target.value) || 0 })}
+                            className="w-full h-8 rounded border border-slate-200 bg-white px-2 text-xs tabular-nums"
+                          />
+                        )}
                       </div>
-                      <div className="col-span-3 sm:col-span-2 text-right font-sans tabular-nums text-xs font-semibold text-slate-800 pt-1.5">
+                      <div
+                        className={`col-span-3 sm:col-span-2 text-right font-sans tabular-nums text-xs font-semibold pt-1.5 ${
+                          isDiscount ? 'text-emerald-700' : 'text-slate-800'
+                        }`}
+                      >
+                        {isDiscount ? '- ' : ''}
                         {formatCurrency(lineTotal, currency)}
                       </div>
                       <div className="col-span-1 flex justify-end pt-1">
@@ -622,11 +744,23 @@ export function QuoteFormModal({
             </>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-200 text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pt-2 border-t border-slate-200 text-xs">
             <span className="text-slate-500">TVA non applicable</span>
-            <span className="font-sans tabular-nums text-sm text-[#19283E] font-bold">
-              Total net : {formatCurrency(totals.total, currency)}
-            </span>
+            <div className="space-y-1 text-right">
+              {totals.discountTotal > 0 && (
+                <>
+                  <div className="text-slate-600 font-sans tabular-nums">
+                    Sous-total prestations : {formatCurrency(totals.grossSubtotal, currency)}
+                  </div>
+                  <div className="text-emerald-700 font-sans tabular-nums font-medium">
+                    Offres / Réductions : - {formatCurrency(totals.discountTotal, currency)}
+                  </div>
+                </>
+              )}
+              <span className="font-sans tabular-nums text-sm text-[#19283E] font-bold block">
+                Total net : {formatCurrency(totals.total, currency)}
+              </span>
+            </div>
           </div>
         </div>
 

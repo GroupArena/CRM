@@ -35,6 +35,7 @@ import {
   USER_ROLE_LABELS,
   type CrmEntity,
   type CrmTag,
+  type DocumentLineType,
   type LegalSetting,
   type Product,
   type UserProfile,
@@ -43,6 +44,7 @@ import {
 import { formatCurrency, formatDateTimeFr, sanitizeSafeImageSrc } from '../utils/crmLogic';
 import {
   dedupeCatalogValues,
+  isDiscountProduct,
   isValidHttpUrl,
   validateProductInput,
 } from '../utils/billingLogic';
@@ -175,6 +177,9 @@ export function SettingsPage() {
 
   // Catalogue produits & services
   const [productSearch, setProductSearch] = useState('');
+  const [prodLineType, setProdLineType] = useState<DocumentLineType>('item');
+  const [prodDiscountMode, setProdDiscountMode] = useState<'amount' | 'percent'>('percent');
+  const [prodDiscountPct, setProdDiscountPct] = useState('10');
   const [prodName, setProdName] = useState('');
   const [prodSku, setProdSku] = useState('');
   const [prodFolder, setProdFolder] = useState('Catalogue général');
@@ -385,21 +390,28 @@ export function SettingsPage() {
     e.preventDefault();
     if (!canEditSettings) return;
     setProdError(null);
+    const isDisc = prodLineType === 'discount';
+    const skuPrefix = isDisc ? 'REM' : 'ARENA';
     const autoSku =
       prodSku.trim() ||
-      `ARENA-${prodName
+      `${skuPrefix}-${prodName
         .trim()
         .toUpperCase()
         .replace(/[^A-Z0-9]+/g, '')
-        .slice(0, 6) || 'PRD'}-${String(products.length + 1).padStart(3, '0')}`;
-    const numPrice = Math.max(0, Number(prodPrice) || 0);
-    const numCost = Math.max(0, Number(prodUnitCost) || 0);
+        .slice(0, 6) || (isDisc ? 'OFF' : 'PRD')}-${String(products.length + 1).padStart(3, '0')}`;
+    const parsedDiscountPct =
+      isDisc && prodDiscountMode === 'percent' ? Number(prodDiscountPct) : undefined;
+    const numPrice =
+      isDisc && prodDiscountMode === 'percent' ? 0 : Math.max(0, Number(prodPrice) || 0);
+    const numCost = isDisc ? 0 : Math.max(0, Number(prodUnitCost) || 0);
     const err = validateProductInput(
       {
+        lineType: prodLineType,
         name: prodName,
         sku: autoSku,
         folder: prodFolder,
-        price: numPrice,
+        price: isDisc && prodDiscountMode === 'percent' ? 0 : Number(prodPrice),
+        discountPercentage: parsedDiscountPct,
         unitCost: numCost,
         pricingType: 'fixed',
         pricingTiers: [],
@@ -414,11 +426,16 @@ export function SettingsPage() {
     const now = new Date().toISOString();
     const product: Product = {
       id: `prod-${Date.now()}`,
+      lineType: prodLineType,
+      discountPercentage:
+        isDisc && prodDiscountMode === 'percent' && parsedDiscountPct !== undefined
+          ? Math.max(0, Math.min(100, parsedDiscountPct))
+          : undefined,
       name: prodName.trim(),
       sku: autoSku,
       description: '',
-      folder: prodFolder.trim() || 'Catalogue général',
-      category: prodCategory.trim() || 'Services',
+      folder: prodFolder.trim() || (isDisc ? 'Offres & Remises' : 'Catalogue général'),
+      category: prodCategory.trim() || (isDisc ? 'Remises & Offres' : 'Services'),
       customProperties: [],
       price: numPrice,
       unitCost: numCost,
@@ -429,7 +446,7 @@ export function SettingsPage() {
       imageUrl: '',
       productUrl: '',
       currency: settings.defaultCurrency || 'MGA',
-      unit: prodUnit.trim() || 'unité',
+      unit: prodUnit.trim() || (isDisc ? 'remise' : 'unité'),
       vatRate: 0,
       active: true,
       entityIds: prodEntities,
@@ -913,27 +930,56 @@ export function SettingsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredProducts.map((p) => (
-                    <tr key={p.id} className="hover:bg-slate-50/60">
+                  {filteredProducts.map((p) => {
+                    const isDisc = isDiscountProduct(p);
+                    const hasPct =
+                      isDisc &&
+                      p.discountPercentage !== undefined &&
+                      p.discountPercentage !== null;
+                    return (
+                    <tr
+                      key={p.id}
+                      className={isDisc ? 'bg-amber-50/35 hover:bg-amber-50/60' : 'hover:bg-slate-50/60'}
+                    >
                       <td className="py-2.5 px-3 font-sans tabular-nums text-xs text-slate-600 whitespace-nowrap">
                         {p.sku || '—'}
                       </td>
                       <td className="py-2.5 px-3 font-medium text-slate-900">
-                        <Link
-                          to={`/products/${p.id}`}
-                          className="hover:text-[#AD7300] hover:underline"
-                        >
-                          {p.name}
-                        </Link>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            to={`/products/${p.id}`}
+                            className="hover:text-[#AD7300] hover:underline"
+                          >
+                            {p.name}
+                          </Link>
+                          {isDisc && (
+                            <span className="inline-flex items-center gap-1 rounded border border-[#C9A125]/50 bg-[#C9A125]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[#AD7300]">
+                              <TagIcon className="h-2.5 w-2.5" />
+                              Remise
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-2.5 px-3 text-xs text-slate-600">
                         {p.folder || 'Catalogue général'} · {p.category}
                       </td>
                       <td className="py-2.5 px-3 text-right font-sans tabular-nums whitespace-nowrap">
-                        {formatCurrency(p.price, p.currency)} / {p.unit}
+                        {isDisc ? (
+                          <span className="font-semibold text-[#AD7300]">
+                            {hasPct
+                              ? `-${p.discountPercentage} %`
+                              : `-${formatCurrency(p.price, p.currency)}`}
+                          </span>
+                        ) : (
+                          `${formatCurrency(p.price, p.currency)} / ${p.unit}`
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-xs text-slate-600 whitespace-nowrap">
-                        {p.pricingType === 'tiered'
+                        {isDisc
+                          ? hasPct
+                            ? 'Remise (%)'
+                            : 'Remise fixe'
+                          : p.pricingType === 'tiered'
                           ? `Échelonnée (${p.pricingTiers?.length || 0} paliers)`
                           : 'Fixe'}
                       </td>
@@ -968,7 +1014,7 @@ export function SettingsPage() {
                         )}
                       </td>
                     </tr>
-                  ))}
+                  );})}
                 </tbody>
               </table>
             </div>
@@ -980,9 +1026,55 @@ export function SettingsPage() {
               className="rounded-xl border border-slate-200 bg-white p-5 space-y-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-slate-900">
-                  Ajout rapide au catalogue
-                </h3>
+                <div className="flex flex-wrap items-center gap-3">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Ajout rapide au catalogue
+                  </h3>
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProdLineType('item');
+                        if (prodFolder === 'Offres & Remises' && catalogFolderOptions.includes('Catalogue général')) {
+                          setProdFolder('Catalogue général');
+                        }
+                        if (prodCategory === 'Remises & Offres' && catalogCategoryOptions.includes('Services')) {
+                          setProdCategory('Services');
+                        }
+                        if (prodUnit === 'remise') setProdUnit('forfait');
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        prodLineType === 'item'
+                          ? 'bg-[#19283E] text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Package className="h-3 w-3" />
+                      Prestation / Produit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProdLineType('discount');
+                        if (catalogFolderOptions.includes('Offres & Remises')) {
+                          setProdFolder('Offres & Remises');
+                        }
+                        if (catalogCategoryOptions.includes('Remises & Offres')) {
+                          setProdCategory('Remises & Offres');
+                        }
+                        if (prodUnit === 'forfait') setProdUnit('remise');
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        prodLineType === 'discount'
+                          ? 'bg-amber-600 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <TagIcon className="h-3 w-3" />
+                      Ligne de remise
+                    </button>
+                  </div>
+                </div>
                 <Link
                   to="/products"
                   className="text-xs font-medium text-[#AD7300] hover:underline"
@@ -1001,14 +1093,18 @@ export function SettingsPage() {
                   required
                   value={prodName}
                   onChange={(e) => setProdName(e.target.value)}
-                  placeholder="Nom prestation *"
+                  placeholder={
+                    prodLineType === 'discount'
+                      ? "Nom de l'offre / remise *"
+                      : 'Nom prestation *'
+                  }
                   className="sm:col-span-2 h-9 rounded-lg border border-slate-200 px-3 text-sm"
                 />
                 <input
                   type="text"
                   value={prodSku}
                   onChange={(e) => setProdSku(e.target.value.toUpperCase())}
-                  placeholder="UGS (SKU) auto si vide"
+                  placeholder={prodLineType === 'discount' ? 'REM-... auto si vide' : 'UGS (SKU) auto si vide'}
                   className="h-9 rounded-lg border border-slate-200 px-3 text-sm font-sans tabular-nums"
                 />
                 <CatalogSelectWithAdd
@@ -1025,24 +1121,66 @@ export function SettingsPage() {
                   addPlaceholder="Nouveau dossier..."
                   className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm"
                 />
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={prodPrice}
-                  onChange={(e) => setProdPrice(e.target.value)}
-                  placeholder="Prix unitaire"
-                  className="h-9 rounded-lg border border-slate-200 px-3 text-sm font-sans tabular-nums"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={prodUnitCost}
-                  onChange={(e) => setProdUnitCost(e.target.value)}
-                  placeholder="Coût unitaire"
-                  className="h-9 rounded-lg border border-slate-200 px-3 text-sm font-sans tabular-nums"
-                />
+                {prodLineType === 'discount' ? (
+                  <>
+                    <select
+                      aria-label="Mode de remise catalogue"
+                      value={prodDiscountMode}
+                      onChange={(e) =>
+                        setProdDiscountMode(e.target.value === 'percent' ? 'percent' : 'amount')
+                      }
+                      className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-sm"
+                    >
+                      <option value="percent">% remise</option>
+                      <option value="amount">Montant fixe</option>
+                    </select>
+                    {prodDiscountMode === 'percent' ? (
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.5"
+                        aria-label="Taux de remise (%)"
+                        value={prodDiscountPct}
+                        onChange={(e) => setProdDiscountPct(e.target.value)}
+                        placeholder="Taux (%)"
+                        className="h-9 rounded-lg border border-slate-200 px-3 text-sm font-sans tabular-nums"
+                      />
+                    ) : (
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        aria-label="Montant fixe de remise"
+                        value={prodPrice}
+                        onChange={(e) => setProdPrice(e.target.value)}
+                        placeholder="Montant remise"
+                        className="h-9 rounded-lg border border-slate-200 px-3 text-sm font-sans tabular-nums"
+                      />
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={prodPrice}
+                      onChange={(e) => setProdPrice(e.target.value)}
+                      placeholder="Prix unitaire"
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-sm font-sans tabular-nums"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={prodUnitCost}
+                      onChange={(e) => setProdUnitCost(e.target.value)}
+                      placeholder="Coût unitaire"
+                      className="h-9 rounded-lg border border-slate-200 px-3 text-sm font-sans tabular-nums"
+                    />
+                  </>
+                )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <CatalogSelectWithAdd
@@ -1063,7 +1201,7 @@ export function SettingsPage() {
                   type="text"
                   value={prodUnit}
                   onChange={(e) => setProdUnit(e.target.value)}
-                  placeholder="Unité (forfait, mois, heure...)"
+                  placeholder={prodLineType === 'discount' ? 'Unité (remise, offre...)' : 'Unité (forfait, mois, heure...)'}
                   className="h-9 rounded-lg border border-slate-200 px-3 text-sm"
                 />
               </div>
@@ -1093,7 +1231,7 @@ export function SettingsPage() {
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#19283E] px-4 text-sm font-medium text-white hover:bg-[#223552]"
                 >
                   <Plus className="h-4 w-4" />
-                  Ajouter au catalogue
+                  {prodLineType === 'discount' ? 'Ajouter la remise au catalogue' : 'Ajouter au catalogue'}
                 </button>
               </div>
             </form>

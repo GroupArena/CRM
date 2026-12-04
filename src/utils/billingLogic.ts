@@ -8,6 +8,7 @@ import type {
   CrmEntity,
   CrmNotification,
   Deal,
+  DocumentLineType,
   Invoice,
   InvoiceApprovalStatus,
   InvoiceItem,
@@ -208,9 +209,13 @@ export function mergeContactRecords(primary: Contact, duplicate: Contact): Conta
 }
 
 // --- Calculs Devis & Factures ---
+export const EARLY_BIRD_DEFAULT_LABEL = 'Offre early bird';
+
 export interface LineInput {
   id: string;
   productId?: string;
+  lineType?: DocumentLineType;
+  discountPercentage?: number;
   label: string;
   description: string;
   quantity: number;
@@ -219,23 +224,162 @@ export interface LineInput {
   orderIndex: number;
 }
 
+export function isDiscountLine(line: { lineType?: DocumentLineType } | null | undefined): boolean {
+  return line?.lineType === 'discount';
+}
+
+export function isDiscountProduct(
+  product: Pick<Product, 'lineType'> | null | undefined
+): boolean {
+  return product?.lineType === 'discount';
+}
+
+export function formatCatalogProductOptionLabel(
+  product: Pick<
+    Product,
+    'name' | 'lineType' | 'discountPercentage' | 'price' | 'currency' | 'pricingType'
+  >,
+  formatCurrencyFn: (amount: number, currency?: string) => string
+): string {
+  if (isDiscountProduct(product)) {
+    const hasPct =
+      product.discountPercentage !== undefined &&
+      product.discountPercentage !== null &&
+      Number.isFinite(Number(product.discountPercentage));
+    if (hasPct) {
+      const pct = Math.max(0, Math.min(100, roundCurrency(Number(product.discountPercentage))));
+      return `${product.name} — Remise -${pct} %`;
+    }
+    return `${product.name} — Remise -${formatCurrencyFn(product.price, product.currency)}`;
+  }
+  return `${product.name} — ${formatCurrencyFn(product.price, product.currency)}${
+    product.pricingType === 'tiered' ? ' (échelonné)' : ''
+  }`;
+}
+
+export function buildDocumentLineFromProduct(
+  product: Product,
+  orderIndex: number,
+  idPrefix = 'dl'
+): LineInput {
+  const id = `${idPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+  if (isDiscountProduct(product)) {
+    const hasPct =
+      product.discountPercentage !== undefined &&
+      product.discountPercentage !== null &&
+      Number.isFinite(Number(product.discountPercentage));
+    return {
+      id,
+      productId: product.id,
+      lineType: 'discount',
+      discountPercentage: hasPct
+        ? Math.max(0, Math.min(100, roundCurrency(Number(product.discountPercentage))))
+        : undefined,
+      label: product.name,
+      description: product.description || '',
+      quantity: 1,
+      unitPrice: hasPct ? 0 : Math.max(0, roundCurrency(Number(product.price) || 0)),
+      vatRate: 0,
+      orderIndex,
+    };
+  }
+  return {
+    id,
+    productId: product.id,
+    lineType: 'item',
+    label: product.name,
+    description: product.description || '',
+    quantity: 1,
+    unitPrice: resolveProductUnitPrice(product, 1),
+    vatRate: 0,
+    orderIndex,
+  };
+}
+
+export function formatDocumentLineDisplayLabel(line: {
+  label: string;
+  lineType?: DocumentLineType;
+  discountPercentage?: number;
+}): string {
+  if (
+    isDiscountLine(line) &&
+    line.discountPercentage !== undefined &&
+    Number.isFinite(Number(line.discountPercentage))
+  ) {
+    const pct = Math.max(0, Math.min(100, roundCurrency(Number(line.discountPercentage))));
+    if (!line.label.includes('%')) {
+      return `${line.label} (-${pct} %)`;
+    }
+  }
+  return line.label;
+}
+
 export function roundCurrency(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
 export function computeDocumentTotals<T extends LineInput>(lines: T[]): {
   lines: (T & { lineTotal: number })[];
+  grossSubtotal: number;
+  discountTotal: number;
   subtotal: number;
   vatAmount: number;
   total: number;
 } {
-  let subtotal = 0;
+  let grossSubtotal = 0;
 
-  const normalizedLines = lines.map((line, index) => {
+  for (const line of lines) {
+    if (isDiscountLine(line)) continue;
     const qty = Math.max(0, Number(line.quantity) || 0);
     const unitPrice = Math.max(0, Number(line.unitPrice) || 0);
     const lineNet = roundCurrency(qty * unitPrice);
-    subtotal = roundCurrency(subtotal + lineNet);
+    grossSubtotal = roundCurrency(grossSubtotal + lineNet);
+  }
+
+  let discountTotal = 0;
+
+  const normalizedLines = lines.map((line, index) => {
+    if (isDiscountLine(line)) {
+      const hasPct =
+        line.discountPercentage !== undefined &&
+        line.discountPercentage !== null &&
+        Number.isFinite(Number(line.discountPercentage));
+
+      if (hasPct) {
+        const pct = Math.max(0, Math.min(100, roundCurrency(Number(line.discountPercentage) || 0)));
+        const unitPrice = roundCurrency(grossSubtotal * (pct / 100));
+        discountTotal = roundCurrency(discountTotal + unitPrice);
+        return {
+          ...line,
+          lineType: 'discount' as DocumentLineType,
+          discountPercentage: pct,
+          quantity: 1,
+          unitPrice,
+          vatRate: 0,
+          lineTotal: unitPrice,
+          orderIndex: line.orderIndex ?? index,
+        };
+      }
+
+      const qty = Math.max(0, Number(line.quantity) || 0);
+      const unitPrice = Math.max(0, Number(line.unitPrice) || 0);
+      const lineNet = roundCurrency(qty * unitPrice);
+      discountTotal = roundCurrency(discountTotal + lineNet);
+      return {
+        ...line,
+        lineType: 'discount' as DocumentLineType,
+        discountPercentage: undefined,
+        quantity: qty,
+        unitPrice,
+        vatRate: 0,
+        lineTotal: lineNet,
+        orderIndex: line.orderIndex ?? index,
+      };
+    }
+
+    const qty = Math.max(0, Number(line.quantity) || 0);
+    const unitPrice = Math.max(0, Number(line.unitPrice) || 0);
+    const lineNet = roundCurrency(qty * unitPrice);
     return {
       ...line,
       quantity: qty,
@@ -247,7 +391,16 @@ export function computeDocumentTotals<T extends LineInput>(lines: T[]): {
     };
   });
 
-  return { lines: normalizedLines, subtotal, vatAmount: 0, total: subtotal };
+  const subtotal = roundCurrency(Math.max(0, grossSubtotal - discountTotal));
+
+  return {
+    lines: normalizedLines,
+    grossSubtotal,
+    discountTotal,
+    subtotal,
+    vatAmount: 0,
+    total: subtotal,
+  };
 }
 
 export interface InvoiceCalculationOptions {
@@ -261,6 +414,8 @@ export function computeInvoiceTotals<T extends LineInput>(
   options: InvoiceCalculationOptions = {}
 ): {
   lines: (T & { lineTotal: number })[];
+  grossSubtotal: number;
+  discountTotal: number;
   subtotal: number;
   vatAmount: number;
   invoiceType: InvoiceType;
@@ -283,6 +438,8 @@ export function computeInvoiceTotals<T extends LineInput>(
     const total = roundCurrency(base.subtotal * (depositPercentage / 100));
     return {
       lines: base.lines,
+      grossSubtotal: base.grossSubtotal,
+      discountTotal: base.discountTotal,
       subtotal: base.subtotal,
       vatAmount: 0,
       invoiceType: 'deposit',
@@ -307,6 +464,8 @@ export function computeInvoiceTotals<T extends LineInput>(
 
     return {
       lines: base.lines,
+      grossSubtotal: base.grossSubtotal,
+      discountTotal: base.discountTotal,
       subtotal: base.subtotal,
       vatAmount: 0,
       invoiceType: 'balance',
@@ -318,6 +477,8 @@ export function computeInvoiceTotals<T extends LineInput>(
 
   return {
     lines: base.lines,
+    grossSubtotal: base.grossSubtotal,
+    discountTotal: base.discountTotal,
     subtotal: base.subtotal,
     vatAmount: 0,
     invoiceType: 'standard',
@@ -375,6 +536,8 @@ export function getDepositInvoicesForEntity(
 export function buildBalanceLinesFromDepositItems(
   invoiceItems: Array<{
     productId?: string;
+    lineType?: DocumentLineType;
+    discountPercentage?: number;
     invoiceId: string;
     label: string;
     description?: string;
@@ -391,6 +554,8 @@ export function buildBalanceLinesFromDepositItems(
     .map((item, idx) => ({
       id: `il-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
       productId: item.productId,
+      lineType: item.lineType,
+      discountPercentage: item.discountPercentage,
       label: item.label,
       description: item.description ?? '',
       quantity: item.quantity,
@@ -650,6 +815,8 @@ export function validateProductInput(
     name: string;
     sku: string;
     folder?: string;
+    lineType?: DocumentLineType;
+    discountPercentage?: number;
     price: number;
     unitCost: number;
     pricingType: Product['pricingType'];
@@ -659,18 +826,29 @@ export function validateProductInput(
   },
   existingProducts: Pick<Product, 'id' | 'sku'>[]
 ): string | null {
-  if (!input.name.trim()) return 'Le nom du produit ou service est obligatoire.';
+  if (!input.name.trim()) return 'Le nom du produit, service ou remise est obligatoire.';
   if (!input.sku.trim()) return "L'identifiant unique UGS (SKU) est obligatoire.";
   if (!isSkuUnique(existingProducts, input.sku, input.id)) {
     return `Le code UGS (SKU) « ${input.sku.trim()} » est déjà utilisé par un autre produit.`;
   }
+  if (input.lineType === 'discount' && input.discountPercentage !== undefined) {
+    if (
+      !Number.isFinite(input.discountPercentage) ||
+      input.discountPercentage < 0 ||
+      input.discountPercentage > 100
+    ) {
+      return 'Le pourcentage de remise doit être compris entre 0 et 100 %.';
+    }
+  }
   if (Number.isNaN(input.price) || input.price < 0) {
-    return 'Le prix unitaire doit être positif ou nul.';
+    return input.lineType === 'discount'
+      ? 'Le montant de la remise doit être positif ou nul.'
+      : 'Le prix unitaire doit être positif ou nul.';
   }
   if (Number.isNaN(input.unitCost) || input.unitCost < 0) {
     return 'Le coût unitaire doit être positif ou nul.';
   }
-  if (input.pricingType === 'tiered') {
+  if (input.lineType !== 'discount' && input.pricingType === 'tiered') {
     const tiers = input.pricingTiers ?? [];
     if (tiers.length === 0) {
       return 'Ajoutez au moins un palier de volume pour une tarification échelonnée.';
@@ -1124,6 +1302,7 @@ export function computeSalesByProduct(
 
   for (const item of invoiceItems) {
     if (!activeInvoiceIds.has(item.invoiceId)) continue;
+    if (isDiscountLine(item)) continue;
     const prod = products.find((p) => p.id === item.productId);
     const key = prod?.name || item.label || 'Prestation diverse';
     const current = map.get(key) ?? { name: key, quantity: 0, revenue: 0 };
@@ -1258,6 +1437,7 @@ export const DEFAULT_PRODUCT_FOLDERS = [
   'Conseil & Formation',
   'Studio & Communication',
   'Artisanat & Décoration',
+  'Offres & Remises',
 ] as const;
 
 export const DEFAULT_PRODUCT_CATEGORIES = [
@@ -1268,6 +1448,7 @@ export const DEFAULT_PRODUCT_CATEGORIES = [
   'Communication',
   'Artisanat',
   'Abonnement',
+  'Remises & Offres',
 ] as const;
 
 export function buildCatalogOptions(

@@ -3,6 +3,7 @@ import { Modal } from '../ui/Modal';
 import { useCrm } from '../../context/CrmContext';
 import { useAuth } from '../../hooks/useAuth';
 import { LOST_REASONS, SUPPORTED_CURRENCIES, type Deal, type LostReason } from '../../types';
+import { isDiscountProduct } from '../../utils/billingLogic';
 import { formatCurrency, validateDealInput } from '../../utils/crmLogic';
 
 interface DealFormModalProps {
@@ -78,7 +79,10 @@ export function DealFormModal({
   const isLostStage = selectedStage?.outcomeType === 'lost';
 
   const entityProducts = products.filter(
-    (p) => p.active && (p.entityIds.length === 0 || p.entityIds.includes(entityId))
+    (p) =>
+      p.active &&
+      (!isDiscountProduct(p) || p.id === productId) &&
+      (p.entityIds.length === 0 || p.entityIds.includes(entityId))
   );
 
   useEffect(() => {

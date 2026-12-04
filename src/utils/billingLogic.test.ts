@@ -4,6 +4,7 @@ import {
   addManagedCatalogValue,
   buildBalanceLinesFromDepositItems,
   buildCatalogOptions,
+  buildDocumentLineFromProduct,
   buildUnifiedClientHistory,
   computeDocumentTotals,
   computeFinanceKpis,
@@ -12,16 +13,22 @@ import {
   computeProductMargin,
   computeRemovedLineItemIds,
   computeRevenueByEntity,
+  computeSalesByProduct,
   computeSequenceMetrics,
   DEFAULT_PRODUCT_CATEGORIES,
   DEFAULT_PRODUCT_FOLDERS,
+  EARLY_BIRD_DEFAULT_LABEL,
   findDuplicateCompanies,
   findDuplicateContacts,
+  formatCatalogProductOptionLabel,
+  formatDocumentLineDisplayLabel,
   formatInlineAddress,
   getClientFiscalInfo,
   getDepositInvoicesForEntity,
   getDocumentAmountInWordsPrefix,
   getInvoiceTotalsDisplaySpec,
+  isDiscountLine,
+  isDiscountProduct,
   getManagedCatalogList,
   getNextSequenceNumber,
   getPaidDepositInvoicesForClient,
@@ -45,6 +52,7 @@ import type {
   Deal,
   Invoice,
   Payment,
+  Product,
   Quote,
   SequenceEnrollment,
   SequenceStep,
@@ -881,3 +889,376 @@ test('computeRemovedLineItemIds identifies deleted quote/invoice items while pre
   assert.deepEqual(computeRemovedLineItemIds(existing, [{ id: 'ii-1' }]), ['ii-2', 'ii-3']);
   assert.deepEqual(computeRemovedLineItemIds(existing, existing), []);
 });
+
+test('Offre early bird discount lines calculate fixed and percentage reductions, preserve cloning, and exclude from product revenue', () => {
+  assert.equal(EARLY_BIRD_DEFAULT_LABEL, 'Offre early bird');
+  assert.equal(isDiscountLine({ lineType: 'discount' }), true);
+  assert.equal(isDiscountLine({ lineType: 'item' }), false);
+  assert.equal(
+    formatDocumentLineDisplayLabel({
+      label: 'Offre early bird',
+      lineType: 'discount',
+      discountPercentage: 10,
+    }),
+    'Offre early bird (-10 %)'
+  );
+  assert.equal(
+    formatDocumentLineDisplayLabel({
+      label: 'Offre early bird -15%',
+      lineType: 'discount',
+      discountPercentage: 15,
+    }),
+    'Offre early bird -15%'
+  );
+
+  // Fixed discount amount
+  const fixedRes = computeDocumentTotals([
+    {
+      id: 'l1',
+      label: 'Domiciliation',
+      description: '',
+      quantity: 2,
+      unitPrice: 500000,
+      vatRate: 0,
+      orderIndex: 0,
+    },
+    {
+      id: 'd1',
+      lineType: 'discount',
+      label: 'Offre early bird',
+      description: 'Souscription anticipée',
+      quantity: 1,
+      unitPrice: 150000,
+      vatRate: 0,
+      orderIndex: 1,
+    },
+  ]);
+  assert.equal(fixedRes.grossSubtotal, 1000000);
+  assert.equal(fixedRes.discountTotal, 150000);
+  assert.equal(fixedRes.subtotal, 850000);
+  assert.equal(fixedRes.total, 850000);
+  assert.equal(fixedRes.lines[1].lineTotal, 150000);
+
+  // Percentage discount on gross subtotal
+  const pctRes = computeDocumentTotals([
+    {
+      id: 'l1',
+      label: 'Audit',
+      description: '',
+      quantity: 1,
+      unitPrice: 2000000,
+      vatRate: 0,
+      orderIndex: 0,
+    },
+    {
+      id: 'd1',
+      lineType: 'discount',
+      discountPercentage: 10,
+      label: 'Offre early bird',
+      description: '',
+      quantity: 1,
+      unitPrice: 0,
+      vatRate: 0,
+      orderIndex: 1,
+    },
+  ]);
+  assert.equal(pctRes.grossSubtotal, 2000000);
+  assert.equal(pctRes.discountTotal, 200000);
+  assert.equal(pctRes.subtotal, 1800000);
+  assert.equal(pctRes.lines[1].unitPrice, 200000);
+  assert.equal(pctRes.lines[1].lineTotal, 200000);
+
+  // Floors at 0 when discount exceeds gross subtotal
+  const floored = computeDocumentTotals([
+    {
+      id: 'l1',
+      label: 'Prestation',
+      description: '',
+      quantity: 1,
+      unitPrice: 100000,
+      vatRate: 0,
+      orderIndex: 0,
+    },
+    {
+      id: 'd1',
+      lineType: 'discount',
+      label: 'Offre early bird',
+      description: '',
+      quantity: 1,
+      unitPrice: 250000,
+      vatRate: 0,
+      orderIndex: 1,
+    },
+  ]);
+  assert.equal(floored.subtotal, 0);
+  assert.equal(floored.total, 0);
+
+  // Deposit & Balance apply AFTER discount
+  const depWithDiscount = computeInvoiceTotals(
+    [
+      {
+        id: 'l1',
+        label: 'Pack annuel',
+        description: '',
+        quantity: 1,
+        unitPrice: 10000000,
+        vatRate: 0,
+        orderIndex: 0,
+      },
+      {
+        id: 'd1',
+        lineType: 'discount',
+        discountPercentage: 10,
+        label: 'Offre early bird',
+        description: '',
+        quantity: 1,
+        unitPrice: 0,
+        vatRate: 0,
+        orderIndex: 1,
+      },
+    ],
+    { invoiceType: 'deposit', depositPercentage: 30 }
+  );
+  assert.equal(depWithDiscount.grossSubtotal, 10000000);
+  assert.equal(depWithDiscount.discountTotal, 1000000);
+  assert.equal(depWithDiscount.subtotal, 9000000);
+  assert.equal(depWithDiscount.total, 2700000);
+
+  const balWithDiscount = computeInvoiceTotals(
+    [
+      {
+        id: 'l1',
+        label: 'Pack annuel',
+        description: '',
+        quantity: 1,
+        unitPrice: 10000000,
+        vatRate: 0,
+        orderIndex: 0,
+      },
+      {
+        id: 'd1',
+        lineType: 'discount',
+        discountPercentage: 10,
+        label: 'Offre early bird',
+        description: '',
+        quantity: 1,
+        unitPrice: 0,
+        vatRate: 0,
+        orderIndex: 1,
+      },
+    ],
+    { invoiceType: 'balance', depositPercentage: 30, deductedDepositAmount: 2700000 }
+  );
+  assert.equal(balWithDiscount.subtotal, 9000000);
+  assert.equal(balWithDiscount.total, 6300000);
+
+  // buildBalanceLinesFromDepositItems preserves discount metadata
+  const cloned = buildBalanceLinesFromDepositItems(
+    [
+      {
+        invoiceId: 'dep-1',
+        label: 'Pack annuel',
+        quantity: 1,
+        unitPrice: 10000000,
+        orderIndex: 0,
+      },
+      {
+        invoiceId: 'dep-1',
+        lineType: 'discount',
+        discountPercentage: 10,
+        label: 'Offre early bird',
+        description: 'Réduction anticipée',
+        quantity: 1,
+        unitPrice: 1000000,
+        orderIndex: 1,
+      },
+    ],
+    'dep-1'
+  );
+  assert.equal(cloned.length, 2);
+  assert.equal(cloned[1].lineType, 'discount');
+  assert.equal(cloned[1].discountPercentage, 10);
+
+  // computeSalesByProduct excludes discount lines
+  const sales = computeSalesByProduct(
+    [
+      {
+        id: 'inv-sales-1',
+        entityId: 'arena-business-center',
+        contactId: 'c1',
+        companyId: 'co1',
+        invoiceNumber: 'FAC-ABC-2026-0090',
+        status: 'Émise',
+        issueDate: '2026-12-01',
+        dueDate: '2026-12-15',
+        currency: 'MGA',
+        subtotal: 900000,
+        vatAmount: 0,
+        total: 900000,
+        paidAmount: 0,
+        remainingAmount: 900000,
+        legalMentions: '',
+        notes: '',
+        createdByUid: 'u1',
+        createdAt: '2026-12-01',
+        updatedAt: '2026-12-01',
+      },
+    ],
+    [
+      {
+        id: 'ii-1',
+        invoiceId: 'inv-sales-1',
+        entityId: 'arena-business-center',
+        label: 'Domiciliation',
+        description: '',
+        quantity: 1,
+        unitPrice: 1000000,
+        vatRate: 0,
+        lineTotal: 1000000,
+        orderIndex: 0,
+      },
+      {
+        id: 'ii-2',
+        invoiceId: 'inv-sales-1',
+        entityId: 'arena-business-center',
+        lineType: 'discount',
+        label: 'Offre early bird',
+        description: '',
+        quantity: 1,
+        unitPrice: 100000,
+        vatRate: 0,
+        lineTotal: 100000,
+        orderIndex: 1,
+      },
+    ],
+    []
+  );
+  assert.equal(sales.length, 1);
+  assert.equal(sales[0].name, 'Domiciliation');
+  assert.equal(sales[0].revenue, 1000000);
+});
+
+test('Catalog discount products build discount lines, format labels, and validate bounds', () => {
+  const pctDiscountProduct: Product = {
+    id: 'prod-disc-pct',
+    lineType: 'discount',
+    discountPercentage: 15,
+    name: 'Remise fidélité',
+    sku: 'REM-FID-15',
+    description: 'Accordée aux clients annuels',
+    folder: 'Offres & Remises',
+    category: 'Remises & Offres',
+    customProperties: [],
+    price: 0,
+    unitCost: 0,
+    pricingType: 'fixed',
+    pricingTiers: [],
+    billingFrequency: 'one_time',
+    billingDurationUnit: 'unlimited',
+    currency: 'MGA',
+    unit: 'remise',
+    vatRate: 0,
+    active: true,
+    entityIds: [],
+    createdAt: '2026-12-01',
+    updatedAt: '2026-12-01',
+  };
+
+  const fixedDiscountProduct: Product = {
+    ...pctDiscountProduct,
+    id: 'prod-disc-fixed',
+    discountPercentage: undefined,
+    name: 'Remise lancement',
+    sku: 'REM-LANC-50K',
+    price: 50000,
+  };
+
+  assert.equal(isDiscountProduct(pctDiscountProduct), true);
+  assert.equal(isDiscountProduct({ lineType: 'item' }), false);
+
+  assert.equal(
+    formatCatalogProductOptionLabel(pctDiscountProduct, (v) => `${v} Ar`),
+    'Remise fidélité — Remise -15 %'
+  );
+  assert.equal(
+    formatCatalogProductOptionLabel(fixedDiscountProduct, (v) => `${v} Ar`),
+    'Remise lancement — Remise -50000 Ar'
+  );
+
+  const builtPctLine = buildDocumentLineFromProduct(pctDiscountProduct, 1, 'ql');
+  assert.equal(builtPctLine.lineType, 'discount');
+  assert.equal(builtPctLine.discountPercentage, 15);
+  assert.equal(builtPctLine.productId, 'prod-disc-pct');
+  assert.equal(builtPctLine.description, 'Accordée aux clients annuels');
+
+  const builtFixedLine = buildDocumentLineFromProduct(fixedDiscountProduct, 1, 'il');
+  assert.equal(builtFixedLine.lineType, 'discount');
+  assert.equal(builtFixedLine.discountPercentage, undefined);
+  assert.equal(builtFixedLine.unitPrice, 50000);
+
+  // Compute totals using catalog discount line
+  const totalsWithCatalogDiscount = computeDocumentTotals([
+    {
+      id: 'l-svc',
+      label: 'Domiciliation',
+      description: '',
+      quantity: 1,
+      unitPrice: 1000000,
+      vatRate: 0,
+      orderIndex: 0,
+    },
+    builtPctLine,
+  ]);
+  assert.equal(totalsWithCatalogDiscount.discountTotal, 150000);
+  assert.equal(totalsWithCatalogDiscount.total, 850000);
+
+  // Validation rejects out-of-range percentages
+  assert.ok(
+    validateProductInput(
+      {
+        lineType: 'discount',
+        name: 'Remise invalide',
+        sku: 'REM-BAD-1',
+        folder: 'Offres & Remises',
+        price: 0,
+        unitCost: 0,
+        discountPercentage: -5,
+        pricingType: 'fixed',
+      },
+      []
+    )
+  );
+  assert.ok(
+    validateProductInput(
+      {
+        lineType: 'discount',
+        name: 'Remise excessive',
+        sku: 'REM-BAD-2',
+        folder: 'Offres & Remises',
+        price: 0,
+        unitCost: 0,
+        discountPercentage: 110,
+        pricingType: 'fixed',
+      },
+      []
+    )
+  );
+  assert.equal(
+    validateProductInput(
+      {
+        lineType: 'discount',
+        name: 'Remise valide',
+        sku: 'REM-OK-1',
+        folder: 'Offres & Remises',
+        price: 0,
+        unitCost: 0,
+        discountPercentage: 15,
+        pricingType: 'fixed',
+      },
+      []
+    ),
+    null
+  );
+});
+
+

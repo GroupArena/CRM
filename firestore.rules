@@ -257,6 +257,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'name', 'category', 'price', 'currency', 'unit', 'vatRate', 'active', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'sku', 'name', 'description', 'folder', 'category', 'customProperties',
+          'lineType', 'discountPercentage',
           'price', 'unitCost', 'pricingType', 'pricingTiers',
           'billingFrequency', 'billingDurationCount', 'billingDurationUnit',
           'currency', 'unit', 'vatRate', 'imageUrl', 'productUrl',
@@ -269,6 +270,8 @@ service cloud.firestore {
         && (!('folder' in data) || isValidString(data.folder, 0, 120))
         && isValidString(data.category, 1, 100)
         && (!('customProperties' in data) || (data.customProperties is list && data.customProperties.size() <= 20))
+        && (!('lineType' in data) || data.lineType in ['item', 'discount'])
+        && (!('discountPercentage' in data) || (data.discountPercentage is number && data.discountPercentage >= 0 && data.discountPercentage <= 100))
         && data.price is number && data.price >= 0
         && (!('unitCost' in data) || (data.unitCost is number && data.unitCost >= 0))
         && (!('pricingType' in data) || data.pricingType in ['fixed', 'tiered'])
@@ -435,11 +438,13 @@ service cloud.firestore {
 
     function isValidQuoteItem(data) {
       return data.keys().hasAll(['id', 'quoteId', 'entityId', 'label', 'quantity', 'unitPrice', 'vatRate', 'lineTotal', 'orderIndex'])
-        && data.keys().hasOnly(['id', 'quoteId', 'entityId', 'productId', 'label', 'description', 'quantity', 'unitPrice', 'vatRate', 'lineTotal', 'orderIndex'])
+        && data.keys().hasOnly(['id', 'quoteId', 'entityId', 'productId', 'lineType', 'discountPercentage', 'label', 'description', 'quantity', 'unitPrice', 'vatRate', 'lineTotal', 'orderIndex'])
         && isValidId(data.id)
         && isValidId(data.quoteId)
         && isValidId(data.entityId)
         && (!('productId' in data) || isValidString(data.productId, 0, 128))
+        && (!('lineType' in data) || data.lineType in ['item', 'discount'])
+        && (!('discountPercentage' in data) || (data.discountPercentage is number && data.discountPercentage >= 0 && data.discountPercentage <= 100))
         && isValidString(data.label, 1, 200)
         && (!('description' in data) || isValidString(data.description, 0, 1000))
         && data.quantity is number && data.quantity >= 0
@@ -506,11 +511,13 @@ service cloud.firestore {
 
     function isValidInvoiceItem(data) {
       return data.keys().hasAll(['id', 'invoiceId', 'entityId', 'label', 'quantity', 'unitPrice', 'vatRate', 'lineTotal', 'orderIndex'])
-        && data.keys().hasOnly(['id', 'invoiceId', 'entityId', 'productId', 'label', 'description', 'quantity', 'unitPrice', 'vatRate', 'lineTotal', 'orderIndex'])
+        && data.keys().hasOnly(['id', 'invoiceId', 'entityId', 'productId', 'lineType', 'discountPercentage', 'label', 'description', 'quantity', 'unitPrice', 'vatRate', 'lineTotal', 'orderIndex'])
         && isValidId(data.id)
         && isValidId(data.invoiceId)
         && isValidId(data.entityId)
         && (!('productId' in data) || isValidString(data.productId, 0, 128))
+        && (!('lineType' in data) || data.lineType in ['item', 'discount'])
+        && (!('discountPercentage' in data) || (data.discountPercentage is number && data.discountPercentage >= 0 && data.discountPercentage <= 100))
         && isValidString(data.label, 1, 200)
         && (!('description' in data) || isValidString(data.description, 0, 1000))
         && data.quantity is number && data.quantity >= 0
