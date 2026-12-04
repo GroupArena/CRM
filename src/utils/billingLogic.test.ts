@@ -23,6 +23,8 @@ import {
   formatCatalogProductOptionLabel,
   formatDocumentLineDisplayLabel,
   formatInlineAddress,
+  formatSignedCurrency,
+  formatSignedDocumentAmount,
   getClientFiscalInfo,
   getDepositInvoicesForEntity,
   getDocumentAmountInWordsPrefix,
@@ -1260,5 +1262,52 @@ test('Catalog discount products build discount lines, format labels, and validat
     null
   );
 });
+
+test('formatSignedDocumentAmount and formatSignedCurrency attach minus sign directly before digits', () => {
+  assert.equal(formatSignedDocumentAmount(150000), '150 000');
+  assert.equal(
+    formatSignedDocumentAmount(150000, { negative: true, includeZeroSign: true }),
+    '-150 000'
+  );
+  assert.equal(
+    formatSignedDocumentAmount(-150000, { negative: true, includeZeroSign: true }),
+    '-150 000'
+  );
+  assert.equal(
+    formatSignedDocumentAmount(0, { negative: true, includeZeroSign: true }),
+    '-0'
+  );
+  assert.equal(formatSignedDocumentAmount(0, { negative: true }), '0');
+
+  const mockFormatCurrency = (val: number, curr = 'MGA') =>
+    `${Math.round(val).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} ${curr === 'MGA' ? 'Ar' : curr}`;
+
+  assert.equal(
+    formatSignedCurrency(100000, 'MGA', mockFormatCurrency, {
+      negative: true,
+      includeZeroSign: true,
+    }),
+    '-100 000 Ar'
+  );
+  assert.equal(
+    formatSignedCurrency(-25000, 'MGA', mockFormatCurrency, {
+      negative: true,
+      includeZeroSign: true,
+    }),
+    '-25 000 Ar'
+  );
+  assert.equal(
+    formatSignedCurrency(0, 'MGA', mockFormatCurrency, {
+      negative: true,
+      includeZeroSign: true,
+    }),
+    '-0 Ar'
+  );
+  assert.equal(
+    formatSignedCurrency(100000, 'MGA', mockFormatCurrency),
+    '100 000 Ar'
+  );
+});
+
 
 

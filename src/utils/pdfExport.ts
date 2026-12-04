@@ -3,6 +3,7 @@ import type {
   Company,
   Contact,
   CrmEntity,
+  DocumentLineType,
   Invoice,
   InvoiceItem,
   InvoiceType,
@@ -19,10 +20,13 @@ import {
 } from './branding';
 import {
   computeEuroConversion,
+  formatDocumentLineDisplayLabel,
   formatInlineAddress,
+  formatSignedDocumentAmount,
   getClientFiscalInfo,
   getDocumentAmountInWordsPrefix,
   getInvoiceTotalsDisplaySpec,
+  isDiscountLine,
   parseFormattedDescriptionLines,
   shouldRenderStampAndSignature,
 } from './billingLogic';
@@ -262,6 +266,8 @@ interface UnifiedPdfDocumentInput {
   euroRateDate?: string;
   notes?: string;
   items: Array<{
+    lineType?: DocumentLineType;
+    discountPercentage?: number;
     label: string;
     description?: string;
     quantity: number;
@@ -503,9 +509,11 @@ export async function buildArenaA4Pdf(
 
   for (let idx = 0; idx < input.items.length; idx += 1) {
     const item = input.items[idx];
+    const isDiscount = isDiscountLine(item);
+    const displayLabel = formatDocumentLineDisplayLabel(item);
     doc.setFont(fonts.bodyFamily, fonts.bodySemiBoldStyle);
     doc.setFontSize(8.5);
-    const descLines = doc.splitTextToSize(item.label, 76);
+    const descLines = doc.splitTextToSize(displayLabel, 76);
 
     const formattedLines = item.description
       ? parseFormattedDescriptionLines(item.description)
@@ -564,10 +572,39 @@ export async function buildArenaA4Pdf(
     doc.setFont(fonts.bodyFamily, fonts.bodyNormalStyle);
     doc.text(String(item.quantity), 27, tableY, { align: 'center' });
     doc.setFont(fonts.bodyFamily, fonts.bodySemiBoldStyle);
+    if (isDiscount) {
+      doc.setTextColor(173, 115, 0);
+    }
     doc.text(descLines, 43, tableY);
     doc.setFont(fonts.bodyFamily, fonts.bodyNormalStyle);
-    doc.text(formatNumberSpacing(item.unitPrice), 142, tableY, { align: 'center' });
-    doc.text(formatNumberSpacing(item.lineTotal), 179, tableY, { align: 'center' });
+    if (isDiscount) {
+      doc.setTextColor(4, 120, 87);
+    } else {
+      doc.setTextColor(17, 24, 39);
+    }
+    doc.text(
+      formatSignedDocumentAmount(item.unitPrice, {
+        negative: isDiscount,
+        includeZeroSign: isDiscount,
+      }),
+      142,
+      tableY,
+      {
+        align: 'center',
+      }
+    );
+    doc.text(
+      formatSignedDocumentAmount(item.lineTotal, {
+        negative: isDiscount,
+        includeZeroSign: isDiscount,
+      }),
+      179,
+      tableY,
+      {
+        align: 'center',
+      }
+    );
+    doc.setTextColor(17, 24, 39);
 
     let descY = tableY + descLines.length * 4.5 + 0.5;
     if (formattedLines.length > 0) {
@@ -668,9 +705,17 @@ export async function buildArenaA4Pdf(
     doc.text(formatNumberSpacing(input.subtotal), 179, tableY, { align: 'center' });
     tableY += 5.5;
     doc.text(depositRowLabel, 152, tableY, { align: 'right' });
-    doc.text(`- ${formatNumberSpacing(input.deductedDepositAmount ?? 0)}`, 179, tableY, {
-      align: 'center',
-    });
+    doc.text(
+      formatSignedDocumentAmount(input.deductedDepositAmount ?? 0, {
+        negative: true,
+        includeZeroSign: true,
+      }),
+      179,
+      tableY,
+      {
+        align: 'center',
+      }
+    );
     tableY += 6;
   }
 

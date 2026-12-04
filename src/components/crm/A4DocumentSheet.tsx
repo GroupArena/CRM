@@ -11,14 +11,24 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { BrandLogo } from '../ui/BrandLogo';
-import type { Company, Contact, CrmEntity, InvoiceType, LegalSetting } from '../../types';
+import type {
+  Company,
+  Contact,
+  CrmEntity,
+  DocumentLineType,
+  InvoiceType,
+  LegalSetting,
+} from '../../types';
 import { getEntityInvoiceTheme } from '../../utils/branding';
 import {
   computeEuroConversion,
+  formatDocumentLineDisplayLabel,
   formatInlineAddress,
+  formatSignedDocumentAmount,
   getClientFiscalInfo,
   getDocumentAmountInWordsPrefix,
   getInvoiceTotalsDisplaySpec,
+  isDiscountLine,
   parseFormattedDescriptionLines,
   shouldRenderStampAndSignature,
   type FormattedDescriptionLine,
@@ -47,6 +57,8 @@ const PAGE_SECTION_GAP_PX = 14;
 
 export interface A4LineItem {
   id: string;
+  lineType?: DocumentLineType;
+  discountPercentage?: number;
   label: string;
   description?: string;
   quantity: number;
@@ -549,6 +561,8 @@ export function A4DocumentSheet({
   const renderItemSliceRow = (slice: A4ItemSlice, keyPrefix: string, isMeasuring = false) => {
     const item = items[slice.itemIndex];
     if (!item) return null;
+    const isDiscount = isDiscountLine(item);
+    const displayLabel = formatDocumentLineDisplayLabel(item);
     const allDescLines = parsedDescByIndex[slice.itemIndex] ?? [];
     const visibleDescLines =
       slice.descEnd !== undefined
@@ -559,16 +573,19 @@ export function A4DocumentSheet({
       <tr
         key={`${keyPrefix}-${slice.itemIndex}-${slice.descStart}`}
         data-measure-row={isMeasuring ? slice.itemIndex : undefined}
+        className={isDiscount ? 'bg-amber-50/40' : undefined}
       >
         <td className="py-2.5 px-2 text-center font-sans tabular-nums text-slate-800 whitespace-nowrap align-top">
           {slice.showMainRow ? item.quantity : ''}
         </td>
         <td className="py-2.5 px-2.5 text-slate-900 align-top">
           {slice.showMainRow ? (
-            <div className="font-medium">{item.label}</div>
+            <div className={`font-medium ${isDiscount ? 'text-[#AD7300]' : ''}`}>
+              {displayLabel}
+            </div>
           ) : (
             <div className="text-[10.5px] font-medium text-slate-400 italic mb-0.5">
-              {item.label} (suite)
+              {displayLabel} (suite)
             </div>
           )}
           {visibleDescLines.length > 0 && (
@@ -583,11 +600,29 @@ export function A4DocumentSheet({
             </div>
           )}
         </td>
-        <td className="py-2.5 px-2 text-right font-sans tabular-nums text-slate-800 whitespace-nowrap align-top">
-          {slice.showMainRow ? formatSpacedNumber(item.unitPrice) : ''}
+        <td
+          className={`py-2.5 px-2 text-right font-sans tabular-nums whitespace-nowrap align-top ${
+            isDiscount ? 'text-emerald-700 font-medium' : 'text-slate-800'
+          }`}
+        >
+          {slice.showMainRow
+            ? formatSignedDocumentAmount(item.unitPrice, {
+                negative: isDiscount,
+                includeZeroSign: isDiscount,
+              })
+            : ''}
         </td>
-        <td className="py-2.5 px-2 text-right font-sans tabular-nums text-slate-900 whitespace-nowrap align-top">
-          {slice.showMainRow ? formatSpacedNumber(item.lineTotal) : ''}
+        <td
+          className={`py-2.5 px-2 text-right font-sans tabular-nums whitespace-nowrap align-top ${
+            isDiscount ? 'text-emerald-700 font-semibold' : 'text-slate-900'
+          }`}
+        >
+          {slice.showMainRow
+            ? formatSignedDocumentAmount(item.lineTotal, {
+                negative: isDiscount,
+                includeZeroSign: isDiscount,
+              })
+            : ''}
         </td>
       </tr>
     );
@@ -622,7 +657,10 @@ export function A4DocumentSheet({
           <div className="flex items-center gap-6 text-emerald-700 font-medium">
             <span>{depositRowLabel}</span>
             <span className="w-28 px-2 text-right font-sans tabular-nums whitespace-nowrap">
-              - {formatSpacedNumber(deductedDepositAmount ?? 0)}
+              {formatSignedDocumentAmount(deductedDepositAmount ?? 0, {
+                negative: true,
+                includeZeroSign: true,
+              })}
             </span>
           </div>
         </>

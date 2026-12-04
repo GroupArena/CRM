@@ -314,6 +314,38 @@ export function formatDocumentLineDisplayLabel(line: {
   return line.label;
 }
 
+export function formatSignedDocumentAmount(
+  value: number,
+  options?: { negative?: boolean; includeZeroSign?: boolean }
+): string {
+  const numeric = Number(value) || 0;
+  const roundedAbs = Math.abs(Math.round(numeric));
+  const formatted = roundedAbs
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const shouldPrefixMinus = Boolean(options?.negative) || numeric < 0;
+  if (shouldPrefixMinus && (roundedAbs > 0 || options?.includeZeroSign)) {
+    return `-${formatted}`;
+  }
+  return formatted;
+}
+
+export function formatSignedCurrency(
+  amount: number,
+  currency: string | undefined,
+  formatCurrencyFn: (val: number, curr?: string) => string,
+  options?: { negative?: boolean; includeZeroSign?: boolean }
+): string {
+  const numeric = Number(amount) || 0;
+  const absVal = Math.abs(numeric);
+  const formattedPositive = formatCurrencyFn(absVal, currency);
+  const shouldPrefixMinus = Boolean(options?.negative) || numeric < 0;
+  if (shouldPrefixMinus && (Math.round(absVal) > 0 || options?.includeZeroSign)) {
+    return `-${formattedPositive}`;
+  }
+  return formattedPositive;
+}
+
 export function roundCurrency(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
