@@ -42,6 +42,9 @@ import type {
   Deal,
   EntityScope,
   FollowUpSequence,
+  FormalityAdminFee,
+  FormalityDocumentItem,
+  FormalityPack,
   IntegrationSetting,
   Invoice,
   InvoiceItem,
@@ -63,6 +66,9 @@ import type {
 } from '../types';
 import {
   DEFAULT_ENTITIES,
+  DEFAULT_FORMALITY_ADMIN_FEES,
+  DEFAULT_FORMALITY_DOCUMENTS,
+  DEFAULT_FORMALITY_PACKS,
   DEFAULT_INTEGRATIONS,
   DEFAULT_LEGAL_SETTINGS,
   DEFAULT_NUMBERING_COUNTERS,
@@ -71,6 +77,7 @@ import {
   DEFAULT_TAGS,
 } from './seedData';
 import { formatDocumentNumber } from '../utils/billingLogic';
+import type { ParsedCsvPackBundle } from '../utils/formalitiesLogic';
 import {
   normalizeProductForWrite,
   resolveAuthorizedUserProfile,
@@ -1174,6 +1181,21 @@ export async function seedFirestoreDatabase(currentUid: string): Promise<void> {
       return { ...rest, createdAt: serverTimestamp(), updatedAt: serverTimestamp() };
     });
 
+    await queueIfMissing('formalityPacks', DEFAULT_FORMALITY_PACKS, (pack) => {
+      const { createdAt: _c, updatedAt: _u, ...rest } = pack;
+      return { ...rest, createdAt: serverTimestamp(), updatedAt: serverTimestamp() };
+    });
+
+    await queueIfMissing('formalityAdminFees', DEFAULT_FORMALITY_ADMIN_FEES, (fee) => {
+      const { updatedAt: _u, ...rest } = fee;
+      return { ...rest, updatedAt: serverTimestamp() };
+    });
+
+    await queueIfMissing('formalityDocuments', DEFAULT_FORMALITY_DOCUMENTS, (docItem) => {
+      const { updatedAt: _u, ...rest } = docItem;
+      return { ...rest, updatedAt: serverTimestamp() };
+    });
+
     const existingSettings = await getExistingDocIds('settings');
     if (!existingSettings.has('global')) {
       ops.push((batch) => {
@@ -1200,3 +1222,214 @@ export async function seedFirestoreDatabase(currentUid: string): Promise<void> {
     handleFirestoreError(error, OperationType.WRITE, 'seedFirestoreDatabase');
   }
 }
+
+// --- Formalités Administratives & Documents à fournir (Arena Business Center) ---
+function sanitizeFormalityPackPayload(pack: FormalityPack): FormalityPack {
+  return {
+    ...pack,
+    entityId: (pack.entityId || 'arena-business-center').trim(),
+    title: pack.title.trim().slice(0, 200),
+    legalForm: pack.legalForm.trim().slice(0, 60),
+    defaultCapital: Math.max(0, Number(pack.defaultCapital) || 0),
+    notes: (pack.notes ?? '').trim().slice(0, 2000),
+    withDomiciliation: Boolean(pack.withDomiciliation),
+    active: Boolean(pack.active),
+  };
+}
+
+export const saveFormalityPackDoc = (pack: FormalityPack, isNew: boolean) =>
+  saveStandardDoc('formalityPacks', sanitizeFormalityPackPayload(pack), isNew, true);
+
+export async function saveFormalityAdminFeeDoc(
+  fee: FormalityAdminFee,
+  isNew: boolean
+): Promise<void> {
+  if (!db) throw new Error('Firestore non initialisé.');
+  const ref = doc(db, 'formalityAdminFees', fee.id);
+  const isPct = fee.calculationMode === 'capital_percentage';
+  const clean: Record<string, unknown> = {
+    id: fee.id,
+    packId: fee.packId,
+    entityId: (fee.entityId || 'arena-business-center').trim(),
+    label: fee.label.trim().slice(0, 300),
+    quantity: Math.max(1, Number(fee.quantity) || 1),
+    calculationMode: isPct ? 'capital_percentage' : 'fixed',
+    unitRate: Math.max(0, Number(fee.unitRate) || 0),
+    amount: Math.max(0, Number(fee.amount) || 0),
+    conditions: (fee.conditions ?? '').trim().slice(0, 300),
+    orderIndex: Math.max(0, Number(fee.orderIndex) || 0),
+  };
+  if (isPct) {
+    clean.ratePercentage = Math.max(0, Math.min(100, Number(fee.ratePercentage) || 0));
+    clean.minimumAmount = Math.max(0, Number(fee.minimumAmount) || 0);
+  }
+  let effectiveOp: OperationType = isNew ? OperationType.CREATE : OperationType.UPDATE;
+  try {
+    let shouldCreate = isNew;
+    if (!shouldCreate) {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        shouldCreate = true;
+        effectiveOp = OperationType.CREATE;
+      }
+    }
+    if (shouldCreate) {
+      await setDoc(ref, {
+        ...clean,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        ...clean,
+        ...(!isPct ? { ratePercentage: deleteField(), minimumAmount: deleteField() } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, effectiveOp, `formalityAdminFees/${fee.id}`);
+  }
+}
+
+export const saveFormalityDocumentDoc = (docItem: FormalityDocumentItem, isNew: boolean) =>
+  saveStandardDoc(
+    'formalityDocuments',
+    {
+      id: docItem.id,
+      packId: docItem.packId,
+      entityId: (docItem.entityId || 'arena-business-center').trim(),
+      label: docItem.label.trim().slice(0, 300),
+      quantity: Math.max(1, Number(docItem.quantity) || 1),
+      observations: (docItem.observations ?? '').trim().slice(0, 500),
+      conditions: (docItem.conditions ?? '').trim().slice(0, 300),
+      orderIndex: Math.max(0, Number(docItem.orderIndex) || 0),
+      updatedAt: docItem.updatedAt,
+    },
+    isNew,
+    false
+  );
+
+export const deleteFormalityAdminFeeDoc = (feeId: string) =>
+  deleteCollectionDoc('formalityAdminFees', feeId);
+
+export const deleteFormalityDocumentDoc = (docId: string) =>
+  deleteCollectionDoc('formalityDocuments', docId);
+
+export async function deleteFormalityPackWithCascade(
+  packId: string,
+  fallbackFeeIds: string[] = [],
+  fallbackDocIds: string[] = []
+): Promise<void> {
+  if (!db) throw new Error('Firestore non initialisé.');
+  const firestoreDb = db;
+  try {
+    const [feesSnap, docsSnap] = await Promise.all([
+      getDocs(query(collection(firestoreDb, 'formalityAdminFees'), where('packId', '==', packId))),
+      getDocs(query(collection(firestoreDb, 'formalityDocuments'), where('packId', '==', packId))),
+    ]);
+
+    const feeIds = new Set<string>(fallbackFeeIds.filter(Boolean));
+    feesSnap.docs.forEach((d) => feeIds.add(d.id));
+
+    const docIds = new Set<string>(fallbackDocIds.filter(Boolean));
+    docsSnap.docs.forEach((d) => docIds.add(d.id));
+
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    for (const feeId of feeIds) {
+      ops.push((batch) => batch.delete(doc(firestoreDb, 'formalityAdminFees', feeId)));
+    }
+    for (const docId of docIds) {
+      ops.push((batch) => batch.delete(doc(firestoreDb, 'formalityDocuments', docId)));
+    }
+    ops.push((batch) => batch.delete(doc(firestoreDb, 'formalityPacks', packId)));
+
+    await commitBatchOps(ops);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `formalityPacks/${packId}`);
+  }
+}
+
+export async function saveFormalityBundlesBatch(
+  bundles: ParsedCsvPackBundle[],
+  skipExistingPacks = false
+): Promise<number> {
+  if (!db) throw new Error('Firestore non initialisé.');
+  const firestoreDb = db;
+  try {
+    const existingPackIds = skipExistingPacks
+      ? await getExistingDocIds('formalityPacks')
+      : new Set<string>();
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    let addedPackCount = 0;
+
+    for (const bundle of bundles) {
+      if (skipExistingPacks && existingPackIds.has(bundle.pack.id)) {
+        continue;
+      }
+      addedPackCount += 1;
+      const cleanPack = sanitizeFormalityPackPayload(bundle.pack);
+      const { createdAt: _c, updatedAt: _u, ...packRest } = cleanPack;
+      ops.push((batch) =>
+        batch.set(doc(firestoreDb, 'formalityPacks', cleanPack.id), {
+          ...packRest,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      for (const fee of bundle.fees) {
+        const isPct = fee.calculationMode === 'capital_percentage';
+        const feePayload: Record<string, unknown> = {
+          id: fee.id,
+          packId: cleanPack.id,
+          entityId: (fee.entityId || cleanPack.entityId || 'arena-business-center').trim(),
+          label: fee.label.trim().slice(0, 300),
+          quantity: Math.max(1, Number(fee.quantity) || 1),
+          calculationMode: isPct ? 'capital_percentage' : 'fixed',
+          unitRate: Math.max(0, Number(fee.unitRate) || 0),
+          amount: Math.max(0, Number(fee.amount) || 0),
+          conditions: (fee.conditions ?? '').trim().slice(0, 300),
+          orderIndex: Math.max(0, Number(fee.orderIndex) || 0),
+          updatedAt: serverTimestamp(),
+        };
+        if (isPct) {
+          feePayload.ratePercentage = Math.max(0, Math.min(100, Number(fee.ratePercentage) || 0));
+          feePayload.minimumAmount = Math.max(0, Number(fee.minimumAmount) || 0);
+        }
+        ops.push((batch) =>
+          batch.set(doc(firestoreDb, 'formalityAdminFees', fee.id), feePayload)
+        );
+      }
+
+      for (const docItem of bundle.documents) {
+        ops.push((batch) =>
+          batch.set(doc(firestoreDb, 'formalityDocuments', docItem.id), {
+            id: docItem.id,
+            packId: cleanPack.id,
+            entityId: (docItem.entityId || cleanPack.entityId || 'arena-business-center').trim(),
+            label: docItem.label.trim().slice(0, 300),
+            quantity: Math.max(1, Number(docItem.quantity) || 1),
+            observations: (docItem.observations ?? '').trim().slice(0, 500),
+            conditions: (docItem.conditions ?? '').trim().slice(0, 300),
+            orderIndex: Math.max(0, Number(docItem.orderIndex) || 0),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    }
+
+    await commitBatchOps(ops);
+    return addedPackCount;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'formalityPacks');
+  }
+}
+
+export async function seedDefaultFormalitiesFirestore(): Promise<number> {
+  const bundles: ParsedCsvPackBundle[] = DEFAULT_FORMALITY_PACKS.map((pack) => ({
+    pack,
+    fees: DEFAULT_FORMALITY_ADMIN_FEES.filter((f) => f.packId === pack.id),
+    documents: DEFAULT_FORMALITY_DOCUMENTS.filter((d) => d.packId === pack.id),
+  }));
+  return saveFormalityBundlesBatch(bundles, true);
+}
+

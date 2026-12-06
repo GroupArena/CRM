@@ -740,6 +740,55 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidFormalityPack(data) {
+      return data.keys().hasAll(['id', 'entityId', 'title', 'procedureType', 'activityType', 'legalForm', 'withDomiciliation', 'defaultCapital', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'entityId', 'title', 'procedureType', 'activityType', 'legalForm', 'withDomiciliation', 'defaultCapital', 'notes', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.entityId)
+        && isValidString(data.title, 1, 200)
+        && data.procedureType in ['Création', 'Modification', 'Domiciliation', 'Autre']
+        && data.activityType in ['Non réglementée', 'Réglementée']
+        && isValidString(data.legalForm, 1, 60)
+        && data.withDomiciliation is bool
+        && data.defaultCapital is number && data.defaultCapital >= 0
+        && (!('notes' in data) || isValidString(data.notes, 0, 2000))
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFormalityAdminFee(data) {
+      return data.keys().hasAll(['id', 'packId', 'entityId', 'label', 'quantity', 'calculationMode', 'unitRate', 'amount', 'orderIndex', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'packId', 'entityId', 'label', 'quantity', 'calculationMode', 'unitRate', 'ratePercentage', 'minimumAmount', 'amount', 'conditions', 'orderIndex', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.packId)
+        && isValidId(data.entityId)
+        && isValidString(data.label, 1, 300)
+        && data.quantity is number && data.quantity >= 1
+        && data.calculationMode in ['fixed', 'capital_percentage']
+        && data.unitRate is number && data.unitRate >= 0
+        && (!('ratePercentage' in data) || (data.ratePercentage is number && data.ratePercentage >= 0 && data.ratePercentage <= 100))
+        && (!('minimumAmount' in data) || (data.minimumAmount is number && data.minimumAmount >= 0))
+        && data.amount is number && data.amount >= 0
+        && (!('conditions' in data) || isValidString(data.conditions, 0, 300))
+        && data.orderIndex is number && data.orderIndex >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFormalityDocument(data) {
+      return data.keys().hasAll(['id', 'packId', 'entityId', 'label', 'quantity', 'orderIndex', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'packId', 'entityId', 'label', 'quantity', 'observations', 'conditions', 'orderIndex', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.packId)
+        && isValidId(data.entityId)
+        && isValidString(data.label, 1, 300)
+        && data.quantity is number && data.quantity >= 1
+        && (!('observations' in data) || isValidString(data.observations, 0, 500))
+        && (!('conditions' in data) || isValidString(data.conditions, 0, 300))
+        && data.orderIndex is number && data.orderIndex >= 0
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection: users ---
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (
@@ -1201,6 +1250,48 @@ service cloud.firestore {
         && (isSuperAdmin() || existing().entityId in userEntityIds() || existing().get('targetUserUid', '') == request.auth.uid)
         && incoming().diff(existing()).affectedKeys().hasOnly(['readByUids']);
       allow delete: if isSuperAdmin() && isValidId(notificationId);
+    }
+
+    // --- Base Formalités, Frais Administratifs & Documents à fournir (Arena Business Center) ---
+    match /formalityPacks/{packId} {
+      allow get: if isActiveUser() && isValidId(packId) && hasEntityAccess(existing().entityId);
+      allow list: if isActiveUser() && (resource.data.entityId in userEntityIds() || isSuperAdmin());
+      allow create: if canWriteCrmData() && isValidId(packId) && isValidFormalityPack(incoming())
+        && incoming().id == packId && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && hasEntityAccess(incoming().entityId);
+      allow update: if canWriteCrmData() && isValidId(packId) && isValidFormalityPack(incoming())
+        && incoming().id == existing().id && incoming().entityId == existing().entityId
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && hasEntityAccess(existing().entityId);
+      allow delete: if canWriteCrmData() && isValidId(packId) && hasEntityAccess(existing().entityId);
+    }
+
+    match /formalityAdminFees/{feeId} {
+      allow get: if isActiveUser() && isValidId(feeId) && hasEntityAccess(existing().entityId);
+      allow list: if isActiveUser() && (resource.data.entityId in userEntityIds() || isSuperAdmin());
+      allow create: if canWriteCrmData() && isValidId(feeId) && isValidFormalityAdminFee(incoming())
+        && incoming().id == feeId && incoming().updatedAt == request.time
+        && hasEntityAccess(incoming().entityId)
+        && existsAfter(/databases/$(database)/documents/formalityPacks/$(incoming().packId));
+      allow update: if canWriteCrmData() && isValidId(feeId) && isValidFormalityAdminFee(incoming())
+        && incoming().id == existing().id && incoming().packId == existing().packId
+        && incoming().entityId == existing().entityId && incoming().updatedAt == request.time
+        && hasEntityAccess(existing().entityId);
+      allow delete: if canWriteCrmData() && isValidId(feeId) && hasEntityAccess(existing().entityId);
+    }
+
+    match /formalityDocuments/{docId} {
+      allow get: if isActiveUser() && isValidId(docId) && hasEntityAccess(existing().entityId);
+      allow list: if isActiveUser() && (resource.data.entityId in userEntityIds() || isSuperAdmin());
+      allow create: if canWriteCrmData() && isValidId(docId) && isValidFormalityDocument(incoming())
+        && incoming().id == docId && incoming().updatedAt == request.time
+        && hasEntityAccess(incoming().entityId)
+        && existsAfter(/databases/$(database)/documents/formalityPacks/$(incoming().packId));
+      allow update: if canWriteCrmData() && isValidId(docId) && isValidFormalityDocument(incoming())
+        && incoming().id == existing().id && incoming().packId == existing().packId
+        && incoming().entityId == existing().entityId && incoming().updatedAt == request.time
+        && hasEntityAccess(existing().entityId);
+      allow delete: if canWriteCrmData() && isValidId(docId) && hasEntityAccess(existing().entityId);
     }
   }
 }

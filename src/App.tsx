@@ -20,6 +20,7 @@ import { PaymentsPage } from './pages/PaymentsPage';
 import { ComplaintsPage } from './pages/ComplaintsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { FormalitiesPage } from './pages/FormalitiesPage';
 
 function AppRoutes() {
   const { isAuthenticated, isLoading } = useAuth();
@@ -57,6 +58,7 @@ function AppRoutes() {
         <Route path="/pipeline" element={<PipelinePage />} />
         <Route path="/products" element={<ProductsPage />} />
         <Route path="/products/:id" element={<ProductDetailPage />} />
+        <Route path="/formalities" element={<FormalitiesPage />} />
         <Route path="/agenda" element={<AgendaPage />} />
         <Route path="/actions" element={<Navigate to="/agenda" replace />} />
         <Route path="/quotes" element={<QuotesPage />} />

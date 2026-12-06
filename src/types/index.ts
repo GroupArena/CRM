@@ -843,3 +843,66 @@ export const LEGAL_STATUS_OPTIONS = [
 ] as const;
 
 export type LegalStatusOption = (typeof LEGAL_STATUS_OPTIONS)[number];
+
+// --- 12. Base Formalités, Frais Administratifs & Documents à fournir (Arena Business Center) ---
+export type FormalityProcedureType = 'Création' | 'Modification' | 'Domiciliation' | 'Autre';
+
+export const FORMALITY_PROCEDURE_TYPES: FormalityProcedureType[] = [
+  'Création',
+  'Modification',
+  'Domiciliation',
+  'Autre',
+];
+
+export type FormalityActivityType = 'Non réglementée' | 'Réglementée';
+
+export const FORMALITY_ACTIVITY_TYPES: FormalityActivityType[] = [
+  'Non réglementée',
+  'Réglementée',
+];
+
+export type FormalityFeeCalculationMode = 'fixed' | 'capital_percentage';
+
+export interface FormalityPack {
+  id: string;
+  entityId: string;
+  title: string;
+  procedureType: FormalityProcedureType;
+  activityType: FormalityActivityType;
+  legalForm: string;
+  withDomiciliation: boolean;
+  defaultCapital: number;
+  notes: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FormalityAdminFee {
+  id: string;
+  packId: string;
+  entityId: string;
+  label: string;
+  quantity: number;
+  calculationMode: FormalityFeeCalculationMode;
+  unitRate: number;
+  ratePercentage?: number;
+  minimumAmount?: number;
+  amount: number;
+  conditions: string;
+  orderIndex: number;
+  updatedAt: string;
+}
+
+export interface FormalityDocumentItem {
+  id: string;
+  packId: string;
+  entityId: string;
+  label: string;
+  quantity: number;
+  observations: string;
+  conditions: string;
+  orderIndex: number;
+  updatedAt: string;
+}
+

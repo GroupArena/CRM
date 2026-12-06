@@ -37,6 +37,9 @@ import type {
   Deal,
   EntityScope,
   FollowUpSequence,
+  FormalityAdminFee,
+  FormalityDocumentItem,
+  FormalityPack,
   IntegrationSetting,
   Invoice,
   InvoiceItem,
@@ -66,6 +69,9 @@ import type {
 } from '../types';
 import {
   DEFAULT_ENTITIES,
+  DEFAULT_FORMALITY_ADMIN_FEES,
+  DEFAULT_FORMALITY_DOCUMENTS,
+  DEFAULT_FORMALITY_PACKS,
   DEFAULT_INTEGRATIONS,
   DEFAULT_LEGAL_SETTINGS,
   DEFAULT_NUMBERING_COUNTERS,
@@ -102,6 +108,9 @@ import {
   checkUserAccountAuthorized,
   createUserDoc,
   deleteCollectionDoc,
+  deleteFormalityAdminFeeDoc,
+  deleteFormalityDocumentDoc,
+  deleteFormalityPackWithCascade,
   deleteInvoiceWithCascade,
   deleteProductDoc,
   deleteProspectDoc,
@@ -118,6 +127,10 @@ import {
   saveContactDoc,
   saveDealDoc,
   saveEntityDoc,
+  saveFormalityAdminFeeDoc,
+  saveFormalityBundlesBatch,
+  saveFormalityDocumentDoc,
+  saveFormalityPackDoc,
   saveIntegrationDoc,
   saveInvoiceWithItems,
   saveLeadDoc,
@@ -133,10 +146,12 @@ import {
   saveServiceRequestDoc,
   saveSettingsDoc,
   saveTagDoc,
+  seedDefaultFormalitiesFirestore,
   seedFirestoreDatabase,
   subscribeToCollection,
   updateUserDoc,
 } from '../services/firestoreService';
+import type { ParsedCsvPackBundle } from '../utils/formalitiesLogic';
 import {
   canCreateProductRecord,
   canDeleteProductRecord,
@@ -411,6 +426,24 @@ interface CrmContextValue {
   renameCatalogCategory: (oldName: string, newName: string) => Promise<number>;
   deleteCatalogCategory: (name: string) => Promise<void>;
   seedFirestore: () => Promise<void>;
+  // Base Formalités (Frais Administratifs & Documents à fournir)
+  formalityPacks: FormalityPack[];
+  formalityAdminFees: FormalityAdminFee[];
+  formalityDocuments: FormalityDocumentItem[];
+  saveFormalityPack: (pack: FormalityPack, isNew: boolean) => Promise<void>;
+  duplicateFormalityPack: (
+    sourcePackId: string,
+    overrides?: Partial<
+      Pick<FormalityPack, 'title' | 'procedureType' | 'activityType' | 'legalForm' | 'withDomiciliation'>
+    >
+  ) => Promise<FormalityPack | null>;
+  deleteFormalityPack: (packId: string) => Promise<void>;
+  saveFormalityAdminFee: (fee: FormalityAdminFee, isNew: boolean) => Promise<void>;
+  deleteFormalityAdminFee: (feeId: string) => Promise<void>;
+  saveFormalityDocument: (docItem: FormalityDocumentItem, isNew: boolean) => Promise<void>;
+  deleteFormalityDocument: (docId: string) => Promise<void>;
+  seedDefaultFormalities: () => Promise<number>;
+  importFormalitiesBundles: (bundles: ParsedCsvPackBundle[]) => Promise<number>;
 }
 
 const CrmContext = createContext<CrmContextValue | null>(null);
@@ -448,6 +481,9 @@ interface DemoStateSnapshot {
   auditLogs: AuditLog[];
   notifications: CrmNotification[];
   settings: CrmSettings;
+  formalityPacks: FormalityPack[];
+  formalityAdminFees: FormalityAdminFee[];
+  formalityDocuments: FormalityDocumentItem[];
 }
 
 function createInitialDemoState(): DemoStateSnapshot {
@@ -482,6 +518,9 @@ function createInitialDemoState(): DemoStateSnapshot {
     auditLogs: DEMO_AUDIT_LOGS,
     notifications: DEMO_NOTIFICATIONS,
     settings: DEFAULT_SETTINGS,
+    formalityPacks: DEFAULT_FORMALITY_PACKS,
+    formalityAdminFees: DEFAULT_FORMALITY_ADMIN_FEES,
+    formalityDocuments: DEFAULT_FORMALITY_DOCUMENTS,
   };
 }
 
@@ -494,6 +533,9 @@ function loadDemoState(): DemoStateSnapshot {
     return {
       ...initial,
       ...parsed,
+      formalityPacks: parsed.formalityPacks ?? initial.formalityPacks,
+      formalityAdminFees: parsed.formalityAdminFees ?? initial.formalityAdminFees,
+      formalityDocuments: parsed.formalityDocuments ?? initial.formalityDocuments,
     };
   } catch {
     return initial;
@@ -556,6 +598,9 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [notifications, setNotifications] = useState<CrmNotification[]>([]);
   const [settings, setSettings] = useState<CrmSettings>(DEFAULT_SETTINGS);
+  const [formalityPacks, setFormalityPacks] = useState<FormalityPack[]>([]);
+  const [formalityAdminFees, setFormalityAdminFees] = useState<FormalityAdminFee[]>([]);
+  const [formalityDocuments, setFormalityDocuments] = useState<FormalityDocumentItem[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const usersRef = useRef<UserProfile[]>(users);
@@ -615,6 +660,9 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       setAuditLogs(snap.auditLogs);
       setNotifications(snap.notifications ?? []);
       setSettings(snap.settings);
+      setFormalityPacks(snap.formalityPacks ?? DEFAULT_FORMALITY_PACKS);
+      setFormalityAdminFees(snap.formalityAdminFees ?? DEFAULT_FORMALITY_ADMIN_FEES);
+      setFormalityDocuments(snap.formalityDocuments ?? DEFAULT_FORMALITY_DOCUMENTS);
       if (!preserveScope) {
         setSelectedEntityId(
           canViewAllEntities(activeUser) ? 'all' : activeUser.entityIds[0] ?? 'all'
@@ -685,6 +733,9 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     setAuditLogs([]);
     setNotifications([]);
     setSettings(DEFAULT_SETTINGS);
+    setFormalityPacks([]);
+    setFormalityAdminFees([]);
+    setFormalityDocuments([]);
   }, []);
 
   const forceSignOutWithReason = useCallback(
@@ -1117,6 +1168,28 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         },
         onSubError('settings')
       ),
+      ...(hasAssignedEntities
+        ? [
+            subscribeToCollection<FormalityPack>(
+              'formalityPacks',
+              entityConstraints(),
+              setFormalityPacks,
+              onSubError('formalityPacks')
+            ),
+            subscribeToCollection<FormalityAdminFee>(
+              'formalityAdminFees',
+              entityConstraints(),
+              setFormalityAdminFees,
+              onSubError('formalityAdminFees')
+            ),
+            subscribeToCollection<FormalityDocumentItem>(
+              'formalityDocuments',
+              entityConstraints(),
+              setFormalityDocuments,
+              onSubError('formalityDocuments')
+            ),
+          ]
+        : []),
     ];
 
     return () => {
@@ -3780,6 +3853,288 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  // --- Base Formalités (Frais Administratifs & Documents à fournir) ---
+  const assertCanWriteFormalities = (entityId: string): void => {
+    if (!currentUser || !currentUser.active || currentUser.role === 'reader') {
+      throw new Error("Vous n'avez pas les droits de modification sur cette base.");
+    }
+    if (
+      currentUser.role !== 'super_admin' &&
+      !currentUser.entityIds.includes(entityId)
+    ) {
+      throw new Error("Vous n'avez pas accès à cette entité.");
+    }
+  };
+
+  const saveFormalityPack = async (pack: FormalityPack, isNew: boolean) => {
+    assertCanWriteFormalities(pack.entityId);
+    const now = new Date().toISOString();
+    const payload: FormalityPack = {
+      ...pack,
+      title: pack.title.trim(),
+      legalForm: pack.legalForm.trim(),
+      defaultCapital: Math.max(0, Number(pack.defaultCapital) || 0),
+      notes: (pack.notes ?? '').trim(),
+      createdAt: isNew ? now : pack.createdAt || now,
+      updatedAt: now,
+    };
+    if (authMode === 'demo') {
+      persistDemoState((prev) => ({
+        ...prev,
+        formalityPacks: isNew
+          ? [...prev.formalityPacks, payload]
+          : prev.formalityPacks.map((p) => (p.id === payload.id ? payload : p)),
+      }));
+    } else {
+      await saveFormalityPackDoc(payload, isNew);
+    }
+    addToast({
+      type: 'success',
+      title: isNew ? 'Dossier formalité créé' : 'Dossier formalité mis à jour',
+      description: payload.title,
+    });
+  };
+
+  const duplicateFormalityPack = async (
+    sourcePackId: string,
+    overrides?: Partial<
+      Pick<FormalityPack, 'title' | 'procedureType' | 'activityType' | 'legalForm' | 'withDomiciliation'>
+    >
+  ): Promise<FormalityPack | null> => {
+    const source = formalityPacks.find((p) => p.id === sourcePackId);
+    if (!source) return null;
+    assertCanWriteFormalities(source.entityId);
+
+    const now = new Date().toISOString();
+    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newPackId = `form-pack-${suffix}`;
+    const newPack: FormalityPack = {
+      ...source,
+      ...overrides,
+      id: newPackId,
+      title: (overrides?.title ?? `${source.title} (copie)`).trim(),
+      createdAt: now,
+      updatedAt: now,
+    };
+    const sourceFees = formalityAdminFees
+      .filter((f) => f.packId === sourcePackId)
+      .sort((a, b) => a.orderIndex - b.orderIndex);
+    const sourceDocs = formalityDocuments
+      .filter((d) => d.packId === sourcePackId)
+      .sort((a, b) => a.orderIndex - b.orderIndex);
+
+    const clonedFees: FormalityAdminFee[] = sourceFees.map((f, idx) => ({
+      ...f,
+      id: `form-fee-${suffix}-${idx + 1}`,
+      packId: newPackId,
+      updatedAt: now,
+    }));
+    const clonedDocs: FormalityDocumentItem[] = sourceDocs.map((d, idx) => ({
+      ...d,
+      id: `form-doc-${suffix}-${idx + 1}`,
+      packId: newPackId,
+      updatedAt: now,
+    }));
+
+    if (authMode === 'demo') {
+      persistDemoState((prev) => ({
+        ...prev,
+        formalityPacks: [...prev.formalityPacks, newPack],
+        formalityAdminFees: [...prev.formalityAdminFees, ...clonedFees],
+        formalityDocuments: [...prev.formalityDocuments, ...clonedDocs],
+      }));
+    } else {
+      await saveFormalityBundlesBatch(
+        [{ pack: newPack, fees: clonedFees, documents: clonedDocs }],
+        false
+      );
+    }
+    addToast({
+      type: 'success',
+      title: 'Modèle dupliqué',
+      description: newPack.title,
+    });
+    return newPack;
+  };
+
+  const deleteFormalityPack = async (packId: string) => {
+    const target = formalityPacks.find((p) => p.id === packId);
+    if (!target) return;
+    assertCanWriteFormalities(target.entityId);
+
+    const childFeeIds = formalityAdminFees.filter((f) => f.packId === packId).map((f) => f.id);
+    const childDocIds = formalityDocuments.filter((d) => d.packId === packId).map((d) => d.id);
+
+    if (authMode === 'demo') {
+      persistDemoState((prev) => ({
+        ...prev,
+        formalityPacks: prev.formalityPacks.filter((p) => p.id !== packId),
+        formalityAdminFees: prev.formalityAdminFees.filter((f) => f.packId !== packId),
+        formalityDocuments: prev.formalityDocuments.filter((d) => d.packId !== packId),
+      }));
+    } else {
+      await deleteFormalityPackWithCascade(packId, childFeeIds, childDocIds);
+    }
+    addToast({
+      type: 'info',
+      title: 'Dossier formalité supprimé',
+      description: target.title,
+    });
+  };
+
+  const saveFormalityAdminFee = async (fee: FormalityAdminFee, isNew: boolean) => {
+    assertCanWriteFormalities(fee.entityId);
+    const now = new Date().toISOString();
+    const isPct = fee.calculationMode === 'capital_percentage';
+    const payload: FormalityAdminFee = {
+      ...fee,
+      label: fee.label.trim(),
+      quantity: Math.max(1, Number(fee.quantity) || 1),
+      unitRate: Math.max(0, Number(fee.unitRate) || 0),
+      amount: Math.max(0, Number(fee.amount) || 0),
+      conditions: (fee.conditions ?? '').trim(),
+      updatedAt: now,
+      ...(isPct
+        ? {
+            ratePercentage: Math.max(0, Math.min(100, Number(fee.ratePercentage) || 0)),
+            minimumAmount: Math.max(0, Number(fee.minimumAmount) || 0),
+          }
+        : { ratePercentage: undefined, minimumAmount: undefined }),
+    };
+    if (authMode === 'demo') {
+      persistDemoState((prev) => ({
+        ...prev,
+        formalityAdminFees: isNew
+          ? [...prev.formalityAdminFees, payload]
+          : prev.formalityAdminFees.map((f) => (f.id === payload.id ? payload : f)),
+      }));
+    } else {
+      await saveFormalityAdminFeeDoc(payload, isNew);
+    }
+    addToast({
+      type: 'success',
+      title: isNew ? 'Frais administratif ajouté' : 'Frais administratif modifié',
+    });
+  };
+
+  const deleteFormalityAdminFee = async (feeId: string) => {
+    const target = formalityAdminFees.find((f) => f.id === feeId);
+    if (target) assertCanWriteFormalities(target.entityId);
+    if (authMode === 'demo') {
+      persistDemoState((prev) => ({
+        ...prev,
+        formalityAdminFees: prev.formalityAdminFees.filter((f) => f.id !== feeId),
+      }));
+    } else {
+      await deleteFormalityAdminFeeDoc(feeId);
+    }
+    addToast({ type: 'info', title: 'Ligne de frais supprimée' });
+  };
+
+  const saveFormalityDocument = async (docItem: FormalityDocumentItem, isNew: boolean) => {
+    assertCanWriteFormalities(docItem.entityId);
+    const now = new Date().toISOString();
+    const payload: FormalityDocumentItem = {
+      ...docItem,
+      label: docItem.label.trim(),
+      quantity: Math.max(1, Number(docItem.quantity) || 1),
+      observations: (docItem.observations ?? '').trim(),
+      conditions: (docItem.conditions ?? '').trim(),
+      updatedAt: now,
+    };
+    if (authMode === 'demo') {
+      persistDemoState((prev) => ({
+        ...prev,
+        formalityDocuments: isNew
+          ? [...prev.formalityDocuments, payload]
+          : prev.formalityDocuments.map((d) => (d.id === payload.id ? payload : d)),
+      }));
+    } else {
+      await saveFormalityDocumentDoc(payload, isNew);
+    }
+    addToast({
+      type: 'success',
+      title: isNew ? 'Document ajouté à la liste' : 'Document modifié',
+    });
+  };
+
+  const deleteFormalityDocument = async (docId: string) => {
+    const target = formalityDocuments.find((d) => d.id === docId);
+    if (target) assertCanWriteFormalities(target.entityId);
+    if (authMode === 'demo') {
+      persistDemoState((prev) => ({
+        ...prev,
+        formalityDocuments: prev.formalityDocuments.filter((d) => d.id !== docId),
+      }));
+    } else {
+      await deleteFormalityDocumentDoc(docId);
+    }
+    addToast({ type: 'info', title: 'Document supprimé de la liste' });
+  };
+
+  const seedDefaultFormalities = async (): Promise<number> => {
+    assertCanWriteFormalities('arena-business-center');
+    if (authMode === 'demo') {
+      const existingPackIds = new Set(formalityPacks.map((p) => p.id));
+      const existingFeeIds = new Set(formalityAdminFees.map((f) => f.id));
+      const existingDocIds = new Set(formalityDocuments.map((d) => d.id));
+      const missingPacks = DEFAULT_FORMALITY_PACKS.filter((p) => !existingPackIds.has(p.id));
+      const missingFees = DEFAULT_FORMALITY_ADMIN_FEES.filter((f) => !existingFeeIds.has(f.id));
+      const missingDocs = DEFAULT_FORMALITY_DOCUMENTS.filter((d) => !existingDocIds.has(d.id));
+      persistDemoState((prev) => ({
+        ...prev,
+        formalityPacks: [...prev.formalityPacks, ...missingPacks],
+        formalityAdminFees: [...prev.formalityAdminFees, ...missingFees],
+        formalityDocuments: [...prev.formalityDocuments, ...missingDocs],
+      }));
+      addToast({
+        type: 'success',
+        title: 'Base initiale chargée',
+        description: `${missingPacks.length} modèle(s) ajouté(s).`,
+      });
+      return missingPacks.length;
+    }
+    const added = await seedDefaultFormalitiesFirestore();
+    addToast({
+      type: 'success',
+      title: 'Base initiale enregistrée sur Firestore',
+      description:
+        added > 0
+          ? `${added} modèle(s) Création d'entreprise importé(s).`
+          : 'Tous les modèles de base sont déjà présents.',
+    });
+    return added;
+  };
+
+  const importFormalitiesBundles = async (bundles: ParsedCsvPackBundle[]): Promise<number> => {
+    if (bundles.length === 0) return 0;
+    assertCanWriteFormalities(bundles[0].pack.entityId);
+    if (authMode === 'demo') {
+      const newPacks = bundles.map((b) => b.pack);
+      const newFees = bundles.flatMap((b) => b.fees);
+      const newDocs = bundles.flatMap((b) => b.documents);
+      persistDemoState((prev) => ({
+        ...prev,
+        formalityPacks: [...prev.formalityPacks, ...newPacks],
+        formalityAdminFees: [...prev.formalityAdminFees, ...newFees],
+        formalityDocuments: [...prev.formalityDocuments, ...newDocs],
+      }));
+      addToast({
+        type: 'success',
+        title: 'Import CSV terminé',
+        description: `${newPacks.length} modèle(s) ajouté(s).`,
+      });
+      return newPacks.length;
+    }
+    const count = await saveFormalityBundlesBatch(bundles, false);
+    addToast({
+      type: 'success',
+      title: 'Import CSV enregistré sur Firestore',
+      description: `${count} modèle(s) ajouté(s).`,
+    });
+    return count;
+  };
+
   return (
     <CrmContext.Provider
       value={{
@@ -3919,6 +4274,18 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         renameCatalogCategory,
         deleteCatalogCategory,
         seedFirestore,
+        formalityPacks,
+        formalityAdminFees,
+        formalityDocuments,
+        saveFormalityPack,
+        duplicateFormalityPack,
+        deleteFormalityPack,
+        saveFormalityAdminFee,
+        deleteFormalityAdminFee,
+        saveFormalityDocument,
+        deleteFormalityDocument,
+        seedDefaultFormalities,
+        importFormalitiesBundles,
       }}
     >
       {children}

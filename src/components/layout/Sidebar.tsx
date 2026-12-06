@@ -13,6 +13,7 @@ import {
   CreditCard,
   AlertOctagon,
   BarChart3,
+  Landmark,
   Settings,
   X,
 } from 'lucide-react';
@@ -43,6 +44,7 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
     { to: '/companies', label: 'Entreprises', icon: Building2, end: false },
     { to: '/pipeline', label: 'Pipeline', icon: Kanban, end: false },
     { to: '/products', label: 'Produits & Services', icon: Package, end: false },
+    { to: '/formalities', label: 'Formalités ABC', icon: Landmark, end: false },
     {
       to: '/agenda',
       label: 'Agenda',

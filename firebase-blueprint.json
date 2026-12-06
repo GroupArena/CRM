@@ -670,6 +670,64 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "type", "entityId", "invoiceId", "invoiceNumber", "title", "message", "actorUid", "recipientRoles", "readByUids", "createdAt"]
+    },
+    "FormalityPack": {
+      "title": "FormalityPack",
+      "description": "Dossier ou formalité Arena Business Center (Création, Modification, Domiciliation).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "procedureType": { "type": "string", "enum": ["Création", "Modification", "Domiciliation", "Autre"] },
+        "activityType": { "type": "string", "enum": ["Non réglementée", "Réglementée"] },
+        "legalForm": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "withDomiciliation": { "type": "boolean" },
+        "defaultCapital": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "entityId", "title", "procedureType", "activityType", "legalForm", "withDomiciliation", "defaultCapital", "active", "createdAt", "updatedAt"]
+    },
+    "FormalityAdminFee": {
+      "title": "FormalityAdminFee",
+      "description": "Ligne de frais administratifs associée à un dossier de formalité.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "packId": { "type": "string", "maxLength": 128 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "quantity": { "type": "number" },
+        "calculationMode": { "type": "string", "enum": ["fixed", "capital_percentage"] },
+        "unitRate": { "type": "number" },
+        "ratePercentage": { "type": "number" },
+        "minimumAmount": { "type": "number" },
+        "amount": { "type": "number" },
+        "conditions": { "type": "string", "maxLength": 300 },
+        "orderIndex": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "packId", "entityId", "label", "quantity", "calculationMode", "unitRate", "amount", "orderIndex", "updatedAt"]
+    },
+    "FormalityDocument": {
+      "title": "FormalityDocument",
+      "description": "Pièce ou document à fournir pour un dossier de formalité.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "packId": { "type": "string", "maxLength": 128 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "quantity": { "type": "number" },
+        "observations": { "type": "string", "maxLength": 500 },
+        "conditions": { "type": "string", "maxLength": 300 },
+        "orderIndex": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "packId", "entityId", "label", "quantity", "orderIndex", "updatedAt"]
     }
   },
   "firestore": {
@@ -702,6 +760,9 @@
     "/tags/{tagId}": { "schema": "Tag", "description": "Tags CRM." },
     "/auditLogs/{logId}": { "schema": "AuditLog", "description": "Journal d'audit immuable." },
     "/settings/{settingId}": { "schema": "Setting", "description": "Paramètres généraux." },
-    "/notifications/{notificationId}": { "schema": "Notification", "description": "Notifications de validation factures." }
+    "/notifications/{notificationId}": { "schema": "Notification", "description": "Notifications de validation factures." },
+    "/formalityPacks/{packId}": { "schema": "FormalityPack", "description": "Base des formalités administratives (Création, Modification, Domiciliation)." },
+    "/formalityAdminFees/{feeId}": { "schema": "FormalityAdminFee", "description": "Lignes de frais administratifs par formalité." },
+    "/formalityDocuments/{docId}": { "schema": "FormalityDocument", "description": "Listes de documents à fournir par formalité." }
   }
 }
