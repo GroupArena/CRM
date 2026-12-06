@@ -2,10 +2,17 @@ import type {
   FormalityActivityType,
   FormalityAdminFee,
   FormalityDocumentItem,
+  FormalityItemCategory,
   FormalityPack,
   FormalityProcedureType,
 } from '../types';
 import { formatCurrency } from './crmLogic';
+
+export function normalizeFormalityItemCategory(
+  category?: FormalityItemCategory
+): FormalityItemCategory {
+  return category === 'specific' ? 'specific' : 'base';
+}
 
 export function buildDefaultPackTitle(params: {
   procedureType: FormalityProcedureType;
@@ -100,37 +107,63 @@ export function formatPackSummaryForClient(params: {
     params.excludedConditions ?? new Set<string>()
   );
   const totalFees = computePackAdminFeesTotal(sortedFees, capital);
+  const isRegulated = params.pack.activityType === 'Réglementée';
+
+  const formatFeeLines = (list: FormalityAdminFee[]) =>
+    list.map((fee, index) => {
+      const lineTotal = computeAdminFeeLineTotal(fee, capital);
+      const condSuffix = fee.conditions.trim() ? ` [${fee.conditions.trim()}]` : '';
+      const qtyPrefix = fee.quantity > 1 ? `${fee.quantity} × ` : '';
+      return `  ${index + 1}. ${qtyPrefix}${fee.label}${condSuffix} : ${formatCurrency(lineTotal, 'MGA')}`;
+    });
+
+  const formatDocLines = (list: FormalityDocumentItem[]) =>
+    list.map((docItem, index) => {
+      const extras: string[] = [];
+      if (docItem.conditions.trim()) extras.push(`Condition : ${docItem.conditions.trim()}`);
+      if (docItem.observations.trim()) extras.push(`Obs. : ${docItem.observations.trim()}`);
+      const suffix = extras.length > 0 ? ` (${extras.join(' · ')})` : '';
+      return `  ${index + 1}. [${docItem.quantity}] ${docItem.label}${suffix}`;
+    });
 
   const lines: string[] = [
     `ARENA BUSINESS CENTER — ${params.pack.title.toUpperCase()}`,
     `Démarche : ${params.pack.procedureType} | Activité : ${params.pack.activityType} | Statut : ${params.pack.legalForm} | Domiciliation : ${params.pack.withDomiciliation ? 'AVEC' : 'SANS'}`,
     `Capital de référence : ${formatCurrency(capital, 'MGA')}`,
     '',
-    '1. FRAIS ADMINISTRATIFS',
   ];
 
-  sortedFees.forEach((fee, index) => {
-    const lineTotal = computeAdminFeeLineTotal(fee, capital);
-    const condSuffix = fee.conditions.trim() ? ` [${fee.conditions.trim()}]` : '';
-    const qtyPrefix = fee.quantity > 1 ? `${fee.quantity} × ` : '';
-    lines.push(
-      `  ${index + 1}. ${qtyPrefix}${fee.label}${condSuffix} : ${formatCurrency(lineTotal, 'MGA')}`
-    );
-  });
+  if (isRegulated) {
+    const baseFees = sortedFees.filter((f) => normalizeFormalityItemCategory(f.category) === 'base');
+    const specificFees = sortedFees.filter((f) => normalizeFormalityItemCategory(f.category) === 'specific');
+    const baseDocs = sortedDocs.filter((d) => normalizeFormalityItemCategory(d.category) === 'base');
+    const specificDocs = sortedDocs.filter((d) => normalizeFormalityItemCategory(d.category) === 'specific');
 
-  lines.push(`  Sous-total frais administratifs : ${formatCurrency(totalFees, 'MGA')}`);
-  lines.push('');
-  lines.push('2. LISTE DES DOCUMENTS À FOURNIR');
+    lines.push('1. FRAIS ADMINISTRATIFS DE BASE');
+    lines.push(...(baseFees.length > 0 ? formatFeeLines(baseFees) : ['  (Aucun)']));
+    lines.push(`  Sous-total frais de base : ${formatCurrency(computePackAdminFeesTotal(baseFees, capital), 'MGA')}`);
+    lines.push('');
 
-  sortedDocs.forEach((docItem, index) => {
-    const extras: string[] = [];
-    if (docItem.conditions.trim()) extras.push(`Condition : ${docItem.conditions.trim()}`);
-    if (docItem.observations.trim()) extras.push(`Obs. : ${docItem.observations.trim()}`);
-    const suffix = extras.length > 0 ? ` (${extras.join(' · ')})` : '';
-    lines.push(
-      `  ${index + 1}. [${docItem.quantity}] ${docItem.label}${suffix}`
-    );
-  });
+    lines.push("2. FRAIS ADMINISTRATIFS SPÉCIFIQUES À L'ACTIVITÉ");
+    lines.push(...(specificFees.length > 0 ? formatFeeLines(specificFees) : ['  (Aucun)']));
+    lines.push(`  Sous-total frais spécifiques : ${formatCurrency(computePackAdminFeesTotal(specificFees, capital), 'MGA')}`);
+    lines.push(`  Total global frais administratifs : ${formatCurrency(totalFees, 'MGA')}`);
+    lines.push('');
+
+    lines.push('3. LISTE DES DOCUMENTS À FOURNIR DE BASE');
+    lines.push(...(baseDocs.length > 0 ? formatDocLines(baseDocs) : ['  (Aucun)']));
+    lines.push('');
+
+    lines.push("4. LISTE DES DOCUMENTS À FOURNIR POUR L'AGRÉMENT");
+    lines.push(...(specificDocs.length > 0 ? formatDocLines(specificDocs) : ['  (Aucun)']));
+  } else {
+    lines.push('1. FRAIS ADMINISTRATIFS');
+    lines.push(...formatFeeLines(sortedFees));
+    lines.push(`  Sous-total frais administratifs : ${formatCurrency(totalFees, 'MGA')}`);
+    lines.push('');
+    lines.push('2. LISTE DES DOCUMENTS À FOURNIR');
+    lines.push(...formatDocLines(sortedDocs));
+  }
 
   if (params.pack.notes.trim()) {
     lines.push('');
@@ -244,6 +277,7 @@ export function parseFormalitiesCsv(
   let currentFees: FormalityAdminFee[] = [];
   let currentDocs: FormalityDocumentItem[] = [];
   let section: 'none' | 'fees' | 'docs' = 'none';
+  let sectionCategory: FormalityItemCategory = 'base';
   let hasExplicitTitle = false;
 
   const flushPack = () => {
@@ -279,6 +313,7 @@ export function parseFormalitiesCsv(
     currentFees = [];
     currentDocs = [];
     section = 'none';
+    sectionCategory = 'base';
     hasExplicitTitle = false;
   };
 
@@ -365,11 +400,20 @@ export function parseFormalitiesCsv(
 
     if (c0.startsWith('frais administratif')) {
       section = 'fees';
+      sectionCategory =
+        c0.includes('spécifique') || c0.includes('specifique') ? 'specific' : 'base';
       continue;
     }
 
     if (c0.startsWith('liste des documents')) {
       section = 'docs';
+      sectionCategory =
+        c0.includes('agrément') ||
+        c0.includes('agrement') ||
+        c0.includes('spécifique') ||
+        c0.includes('specifique')
+          ? 'specific'
+          : 'base';
       continue;
     }
 
@@ -393,6 +437,7 @@ export function parseFormalitiesCsv(
         id: `${currentPack.id}-fee-${feeIndex + 1}`,
         packId: currentPack.id,
         entityId,
+        category: sectionCategory,
         label: c2,
         quantity,
         calculationMode: rule.calculationMode,
@@ -414,6 +459,7 @@ export function parseFormalitiesCsv(
         id: `${currentPack.id}-doc-${docIndex + 1}`,
         packId: currentPack.id,
         entityId,
+        category: sectionCategory,
         label: c2,
         quantity,
         observations: cols[4],
@@ -476,41 +522,64 @@ export function exportFormalitiesToCsv(
       .filter((d) => d.packId === pack.id)
       .sort((a, b) => a.orderIndex - b.orderIndex);
     const referenceCapital = pack.defaultCapital || 1000000;
-    const subtotal = computePackAdminFeesTotal(packFees, referenceCapital);
 
-    lines.push(formatCsvRow(['Frais Administratifs', 'Qté', 'Détails', 'Taux', 'Montant (Ar)', 'Conditions']));
-    packFees.forEach((fee) => {
-      const lineTotal = computeAdminFeeLineTotal(fee, referenceCapital);
-      const rateCell =
-        fee.calculationMode === 'capital_percentage'
-          ? String(referenceCapital)
-          : String(fee.unitRate);
-      lines.push(
-        formatCsvRow([
-          '',
-          String(fee.quantity),
-          fee.label,
-          rateCell,
-          String(lineTotal),
-          fee.conditions || '',
-        ])
-      );
-    });
-    lines.push(formatCsvRow(['', 'Sous-total', '', '', String(subtotal), '']));
+    const pushFeeSection = (headerLabel: string, subtotalLabel: string, list: FormalityAdminFee[]) => {
+      lines.push(formatCsvRow([headerLabel, 'Qté', 'Détails', 'Taux', 'Montant (Ar)', 'Conditions']));
+      list.forEach((fee) => {
+        const lineTotal = computeAdminFeeLineTotal(fee, referenceCapital);
+        const rateCell =
+          fee.calculationMode === 'capital_percentage'
+            ? String(referenceCapital)
+            : String(fee.unitRate);
+        lines.push(
+          formatCsvRow([
+            '',
+            String(fee.quantity),
+            fee.label,
+            rateCell,
+            String(lineTotal),
+            fee.conditions || '',
+          ])
+        );
+      });
+      const sub = computePackAdminFeesTotal(list, referenceCapital);
+      lines.push(formatCsvRow(['', subtotalLabel, '', '', String(sub), '']));
+    };
 
-    lines.push(formatCsvRow(['Liste des documents à fournir', 'Nombre', 'Détails', '', 'Observations', 'Conditions']));
-    packDocs.forEach((docItem) => {
-      lines.push(
-        formatCsvRow([
-          '',
-          String(docItem.quantity),
-          docItem.label,
-          '',
-          docItem.observations || '',
-          docItem.conditions || '',
-        ])
+    const pushDocSection = (headerLabel: string, list: FormalityDocumentItem[]) => {
+      lines.push(formatCsvRow([headerLabel, 'Nombre', 'Détails', '', 'Observations', 'Conditions']));
+      list.forEach((docItem) => {
+        lines.push(
+          formatCsvRow([
+            '',
+            String(docItem.quantity),
+            docItem.label,
+            '',
+            docItem.observations || '',
+            docItem.conditions || '',
+          ])
+        );
+      });
+    };
+
+    if (pack.activityType === 'Réglementée') {
+      const baseFees = packFees.filter((f) => normalizeFormalityItemCategory(f.category) === 'base');
+      const specificFees = packFees.filter((f) => normalizeFormalityItemCategory(f.category) === 'specific');
+      const baseDocs = packDocs.filter((d) => normalizeFormalityItemCategory(d.category) === 'base');
+      const specificDocs = packDocs.filter((d) => normalizeFormalityItemCategory(d.category) === 'specific');
+
+      pushFeeSection('Frais Administratifs de base', 'Sous-total frais de base', baseFees);
+      pushFeeSection(
+        "Frais Administratifs spécifiques à l'activité",
+        'Sous-total frais spécifiques',
+        specificFees
       );
-    });
+      pushDocSection('Liste des documents à fournir de base', baseDocs);
+      pushDocSection("Liste des documents à fournir pour l'agrément", specificDocs);
+    } else {
+      pushFeeSection('Frais Administratifs', 'Sous-total', packFees);
+      pushDocSection('Liste des documents à fournir', packDocs);
+    }
   });
 
   return lines.join('\r\n');
@@ -542,6 +611,8 @@ export function buildClonedItemsForPack(params: {
   targetEntityId: string;
   startingFeeOrder?: number;
   startingDocOrder?: number;
+  feeCategoryOverride?: FormalityItemCategory;
+  docCategoryOverride?: FormalityItemCategory;
   idSeed?: string;
   nowIso?: string;
 }): {
@@ -560,6 +631,7 @@ export function buildClonedItemsForPack(params: {
       id: `form-fee-${seed}-${idx + 1}`,
       packId: params.targetPackId,
       entityId: params.targetEntityId,
+      category: params.feeCategoryOverride ?? normalizeFormalityItemCategory(f.category),
       orderIndex: feeOffset + idx,
       updatedAt: now,
     }));
@@ -571,6 +643,7 @@ export function buildClonedItemsForPack(params: {
       id: `form-doc-${seed}-${idx + 1}`,
       packId: params.targetPackId,
       entityId: params.targetEntityId,
+      category: params.docCategoryOverride ?? normalizeFormalityItemCategory(d.category),
       orderIndex: docOffset + idx,
       updatedAt: now,
     }));

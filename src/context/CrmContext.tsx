@@ -39,6 +39,7 @@ import type {
   FollowUpSequence,
   FormalityAdminFee,
   FormalityDocumentItem,
+  FormalityItemCategory,
   FormalityPack,
   IntegrationSetting,
   Invoice,
@@ -156,6 +157,7 @@ import {
 import {
   buildClonedItemsForPack,
   findMatchingFormalityPack,
+  normalizeFormalityItemCategory,
   type ParsedCsvPackBundle,
 } from '../utils/formalitiesLogic';
 import {
@@ -448,6 +450,8 @@ interface CrmContextValue {
     targetPackId: string;
     includeFees: boolean;
     includeDocuments: boolean;
+    feeCategoryOverride?: FormalityItemCategory;
+    docCategoryOverride?: FormalityItemCategory;
   }) => Promise<{ feesAdded: number; docsAdded: number }>;
   deleteFormalityPack: (packId: string) => Promise<void>;
   saveFormalityAdminFee: (fee: FormalityAdminFee, isNew: boolean) => Promise<void>;
@@ -3974,12 +3978,14 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       ...f,
       id: `form-fee-${suffix}-${idx + 1}`,
       packId: newPackId,
+      category: normalizeFormalityItemCategory(f.category),
       updatedAt: now,
     }));
     const clonedDocs: FormalityDocumentItem[] = sourceDocs.map((d, idx) => ({
       ...d,
       id: `form-doc-${suffix}-${idx + 1}`,
       packId: newPackId,
+      category: normalizeFormalityItemCategory(d.category),
       updatedAt: now,
     }));
 
@@ -4009,6 +4015,8 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     targetPackId: string;
     includeFees: boolean;
     includeDocuments: boolean;
+    feeCategoryOverride?: FormalityItemCategory;
+    docCategoryOverride?: FormalityItemCategory;
   }): Promise<{ feesAdded: number; docsAdded: number }> => {
     const targetPack = formalityPacks.find((p) => p.id === params.targetPackId);
     if (!targetPack) return { feesAdded: 0, docsAdded: 0 };
@@ -4032,6 +4040,8 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       targetEntityId: targetPack.entityId,
       startingFeeOrder: existingFeeCount,
       startingDocOrder: existingDocCount,
+      feeCategoryOverride: params.feeCategoryOverride,
+      docCategoryOverride: params.docCategoryOverride,
     });
 
     if (authMode === 'demo') {
@@ -4083,6 +4093,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     const isPct = fee.calculationMode === 'capital_percentage';
     const payload: FormalityAdminFee = {
       ...fee,
+      category: normalizeFormalityItemCategory(fee.category),
       label: fee.label.trim(),
       quantity: Math.max(1, Number(fee.quantity) || 1),
       unitRate: Math.max(0, Number(fee.unitRate) || 0),
@@ -4131,6 +4142,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     const now = new Date().toISOString();
     const payload: FormalityDocumentItem = {
       ...docItem,
+      category: normalizeFormalityItemCategory(docItem.category),
       label: docItem.label.trim(),
       quantity: Math.max(1, Number(docItem.quantity) || 1),
       observations: (docItem.observations ?? '').trim(),

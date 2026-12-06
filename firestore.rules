@@ -759,10 +759,11 @@ service cloud.firestore {
 
     function isValidFormalityAdminFee(data) {
       return data.keys().hasAll(['id', 'packId', 'entityId', 'label', 'quantity', 'calculationMode', 'unitRate', 'amount', 'orderIndex', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'packId', 'entityId', 'label', 'quantity', 'calculationMode', 'unitRate', 'ratePercentage', 'minimumAmount', 'amount', 'conditions', 'orderIndex', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'packId', 'entityId', 'category', 'label', 'quantity', 'calculationMode', 'unitRate', 'ratePercentage', 'minimumAmount', 'amount', 'conditions', 'orderIndex', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.packId)
         && isValidId(data.entityId)
+        && (!('category' in data) || data.category in ['base', 'specific'])
         && isValidString(data.label, 1, 300)
         && data.quantity is number && data.quantity >= 1
         && data.calculationMode in ['fixed', 'capital_percentage']
@@ -777,10 +778,11 @@ service cloud.firestore {
 
     function isValidFormalityDocument(data) {
       return data.keys().hasAll(['id', 'packId', 'entityId', 'label', 'quantity', 'orderIndex', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'packId', 'entityId', 'label', 'quantity', 'observations', 'conditions', 'orderIndex', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'packId', 'entityId', 'category', 'label', 'quantity', 'observations', 'conditions', 'orderIndex', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.packId)
         && isValidId(data.entityId)
+        && (!('category' in data) || data.category in ['base', 'specific'])
         && isValidString(data.label, 1, 300)
         && data.quantity is number && data.quantity >= 1
         && (!('observations' in data) || isValidString(data.observations, 0, 500))

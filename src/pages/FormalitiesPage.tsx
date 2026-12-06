@@ -23,12 +23,13 @@ import {
 } from '../services/seedData';
 import {
   FORMALITY_ACTIVITY_TYPES,
+  FORMALITY_LEGAL_STATUS_OPTIONS,
   FORMALITY_PROCEDURE_TYPES,
-  LEGAL_STATUS_OPTIONS,
   type FormalityActivityType,
   type FormalityAdminFee,
   type FormalityDocumentItem,
   type FormalityFeeCalculationMode,
+  type FormalityItemCategory,
   type FormalityPack,
   type FormalityProcedureType,
 } from '../types';
@@ -42,6 +43,7 @@ import {
   filterDocumentsForClientConditions,
   findMatchingFormalityPack,
   formatPackSummaryForClient,
+  normalizeFormalityItemCategory,
   parseFormalitiesCsv,
   type ParsedCsvPackBundle,
 } from '../utils/formalitiesLogic';
@@ -96,7 +98,7 @@ export function FormalitiesPage() {
   const [packTitleManual, setPackTitleManual] = useState(false);
   const [packProcedure, setPackProcedure] = useState<FormalityProcedureType>('Création');
   const [packActivity, setPackActivity] = useState<FormalityActivityType>('Non réglementée');
-  const [packLegalForm, setPackLegalForm] = useState<string>('SARL');
+  const [packLegalForm, setPackLegalForm] = useState<string>('SARL/SARLU');
   const [packWithDom, setPackWithDom] = useState(true);
   const [packDefaultCapital, setPackDefaultCapital] = useState('1000000');
   const [packNotes, setPackNotes] = useState('');
@@ -108,11 +110,13 @@ export function FormalitiesPage() {
   const [reuseSourcePackId, setReuseSourcePackId] = useState('');
   const [reuseIncludeFees, setReuseIncludeFees] = useState(true);
   const [reuseIncludeDocs, setReuseIncludeDocs] = useState(true);
+  const [reuseTargetCategory, setReuseTargetCategory] = useState<'preserve' | FormalityItemCategory>('preserve');
   const [reuseSaving, setReuseSaving] = useState(false);
 
   // Fee modal state
   const [feeModalOpen, setFeeModalOpen] = useState(false);
   const [editingFee, setEditingFee] = useState<FormalityAdminFee | null>(null);
+  const [feeCategory, setFeeCategory] = useState<FormalityItemCategory>('base');
   const [feeLabel, setFeeLabel] = useState('');
   const [feeQuantity, setFeeQuantity] = useState('1');
   const [feeMode, setFeeMode] = useState<FormalityFeeCalculationMode>('fixed');
@@ -125,6 +129,7 @@ export function FormalitiesPage() {
   // Document modal state
   const [docModalOpen, setDocModalOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState<FormalityDocumentItem | null>(null);
+  const [docCategory, setDocCategory] = useState<FormalityItemCategory>('base');
   const [docLabel, setDocLabel] = useState('');
   const [docQuantity, setDocQuantity] = useState('1');
   const [docObservations, setDocObservations] = useState('');
@@ -157,7 +162,7 @@ export function FormalitiesPage() {
   }, [canWriteCrm, user]);
 
   const legalStatusFilterOptions = useMemo(() => {
-    const base = new Set<string>(LEGAL_STATUS_OPTIONS);
+    const base = new Set<string>(FORMALITY_LEGAL_STATUS_OPTIONS);
     formalityPacks.forEach((p) => {
       if (p.legalForm.trim()) base.add(p.legalForm.trim());
     });
@@ -274,6 +279,38 @@ export function FormalitiesPage() {
     [activeFees, simulatedCapital]
   );
 
+  const isRegulatedPack = activePack?.activityType === 'Réglementée';
+
+  const baseFees = useMemo(
+    () => activeFees.filter((f) => normalizeFormalityItemCategory(f.category) === 'base'),
+    [activeFees]
+  );
+
+  const specificFees = useMemo(
+    () => activeFees.filter((f) => normalizeFormalityItemCategory(f.category) === 'specific'),
+    [activeFees]
+  );
+
+  const baseFeesTotal = useMemo(
+    () => computePackAdminFeesTotal(baseFees, simulatedCapital),
+    [baseFees, simulatedCapital]
+  );
+
+  const specificFeesTotal = useMemo(
+    () => computePackAdminFeesTotal(specificFees, simulatedCapital),
+    [specificFees, simulatedCapital]
+  );
+
+  const baseDocs = useMemo(
+    () => activeDocs.filter((d) => normalizeFormalityItemCategory(d.category) === 'base'),
+    [activeDocs]
+  );
+
+  const specificDocs = useMemo(
+    () => activeDocs.filter((d) => normalizeFormalityItemCategory(d.category) === 'specific'),
+    [activeDocs]
+  );
+
   const abcEntityName = useMemo(
     () => entities.find((e) => e.id === 'arena-business-center')?.name ?? 'Arena Business Center',
     [entities]
@@ -333,7 +370,7 @@ export function FormalitiesPage() {
   const openCreatePackModal = () => {
     const initialProc: FormalityProcedureType = 'Création';
     const initialAct: FormalityActivityType = 'Non réglementée';
-    const initialForm = 'SARL';
+    const initialForm = 'SARL/SARLU';
     const initialDom = true;
     setEditingPack(null);
     setPackProcedure(initialProc);
@@ -423,6 +460,7 @@ export function FormalitiesPage() {
     setReuseSourcePackId(otherPacks[0]?.id ?? '');
     setReuseIncludeFees(true);
     setReuseIncludeDocs(true);
+    setReuseTargetCategory('preserve');
     setReuseModalOpen(true);
   };
 
@@ -431,11 +469,17 @@ export function FormalitiesPage() {
     if (!activePack || !reuseSourcePackId || (!reuseIncludeFees && !reuseIncludeDocs)) return;
     setReuseSaving(true);
     try {
+      const overrideCat =
+        activePack.activityType === 'Réglementée' && reuseTargetCategory !== 'preserve'
+          ? reuseTargetCategory
+          : undefined;
       await copyItemsFromFormalityPack({
         sourcePackId: reuseSourcePackId,
         targetPackId: activePack.id,
         includeFees: reuseIncludeFees,
         includeDocuments: reuseIncludeDocs,
+        feeCategoryOverride: overrideCat,
+        docCategoryOverride: overrideCat,
       });
       setReuseModalOpen(false);
     } catch (err) {
@@ -481,9 +525,10 @@ export function FormalitiesPage() {
   };
 
   // --- Fee Form Handlers ---
-  const openCreateFeeModal = () => {
+  const openCreateFeeModal = (defaultCategory: FormalityItemCategory = 'base') => {
     if (!activePack) return;
     setEditingFee(null);
+    setFeeCategory(activePack.activityType === 'Réglementée' ? defaultCategory : 'base');
     setFeeLabel('');
     setFeeQuantity('1');
     setFeeMode('fixed');
@@ -496,6 +541,7 @@ export function FormalitiesPage() {
 
   const openEditFeeModal = (fee: FormalityAdminFee) => {
     setEditingFee(fee);
+    setFeeCategory(normalizeFormalityItemCategory(fee.category));
     setFeeLabel(fee.label);
     setFeeQuantity(String(fee.quantity));
     setFeeMode(fee.calculationMode);
@@ -534,6 +580,7 @@ export function FormalitiesPage() {
         id: editingFee?.id ?? `form-fee-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         packId: activePack.id,
         entityId: activePack.entityId,
+        category: activePack.activityType === 'Réglementée' ? feeCategory : 'base',
         label: feeLabel.trim(),
         quantity: qty,
         calculationMode: feeMode,
@@ -558,9 +605,10 @@ export function FormalitiesPage() {
   };
 
   // --- Document Form Handlers ---
-  const openCreateDocModal = () => {
+  const openCreateDocModal = (defaultCategory: FormalityItemCategory = 'base') => {
     if (!activePack) return;
     setEditingDoc(null);
+    setDocCategory(activePack.activityType === 'Réglementée' ? defaultCategory : 'base');
     setDocLabel('');
     setDocQuantity('1');
     setDocObservations('');
@@ -570,6 +618,7 @@ export function FormalitiesPage() {
 
   const openEditDocModal = (docItem: FormalityDocumentItem) => {
     setEditingDoc(docItem);
+    setDocCategory(normalizeFormalityItemCategory(docItem.category));
     setDocLabel(docItem.label);
     setDocQuantity(String(docItem.quantity));
     setDocObservations(docItem.observations || '');
@@ -587,6 +636,7 @@ export function FormalitiesPage() {
         id: editingDoc?.id ?? `form-doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         packId: activePack.id,
         entityId: activePack.entityId,
+        category: activePack.activityType === 'Réglementée' ? docCategory : 'base',
         label: docLabel.trim(),
         quantity: Math.max(1, Number(docQuantity) || 1),
         observations: docObservations.trim(),
@@ -676,6 +726,255 @@ export function FormalitiesPage() {
       setCsvImporting(false);
     }
   };
+
+  const renderFeesCard = (opts: {
+    title: string;
+    subtitle: string;
+    feesList: FormalityAdminFee[];
+    subtotalLabel: string;
+    subtotalAmount: number;
+    addLabel: string;
+    categoryForNew: FormalityItemCategory;
+    emptyText: string;
+  }) => (
+    <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-5 py-4 border-b border-slate-200">
+        <div>
+          <h3 className="text-base font-semibold text-[#19283E]">{opts.title}</h3>
+          <p className="text-xs text-slate-500 mt-0.5">{opts.subtitle}</p>
+        </div>
+        {canEditFormalities && (
+          <button
+            type="button"
+            onClick={() => openCreateFeeModal(opts.categoryForNew)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#19283E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#121D2E] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5 text-[#C9A125]" />
+            {opts.addLabel}
+          </button>
+        )}
+      </div>
+
+      {opts.feesList.length === 0 ? (
+        <div className="p-6 text-center text-sm text-slate-500">{opts.emptyText}</div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50/80 text-xs text-slate-500 border-b border-slate-200">
+              <tr>
+                <th className="py-2.5 px-4 text-left font-medium w-16">Qté</th>
+                <th className="py-2.5 px-4 text-left font-medium">Détails</th>
+                <th className="py-2.5 px-4 text-right font-medium whitespace-nowrap">
+                  Base / Taux
+                </th>
+                <th className="py-2.5 px-4 text-right font-medium whitespace-nowrap">
+                  Montant (Ar)
+                </th>
+                <th className="py-2.5 px-4 text-left font-medium">Conditions</th>
+                {canEditFormalities && (
+                  <th className="py-2.5 px-4 text-right font-medium w-24">Actions</th>
+                )}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {opts.feesList.map((fee) => {
+                const lineTotal = computeAdminFeeLineTotal(fee, simulatedCapital);
+                const rateDisplay =
+                  fee.calculationMode === 'capital_percentage'
+                    ? `${fee.ratePercentage ?? 0}% (min ${formatCurrency(fee.minimumAmount ?? 0, 'MGA')})`
+                    : formatCurrency(fee.unitRate, 'MGA');
+
+                return (
+                  <tr key={fee.id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="py-3 px-4 tabular-nums text-slate-700 font-medium">
+                      {fee.quantity}
+                    </td>
+                    <td className="py-3 px-4 text-slate-900 font-medium">{fee.label}</td>
+                    <td className="py-3 px-4 text-right tabular-nums text-slate-600 whitespace-nowrap">
+                      {rateDisplay}
+                    </td>
+                    <td className="py-3 px-4 text-right tabular-nums font-semibold text-[#19283E] whitespace-nowrap">
+                      {formatCurrency(lineTotal, 'MGA')}
+                    </td>
+                    <td className="py-3 px-4 text-xs text-slate-600">
+                      {fee.conditions || '—'}
+                    </td>
+                    {canEditFormalities && (
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditFeeModal(fee)}
+                            aria-label={`Modifier le frais ${fee.label}`}
+                            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#19283E] transition-colors"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteTarget({
+                                type: 'fee',
+                                id: fee.id,
+                                label: fee.label,
+                              })
+                            }
+                            aria-label={`Supprimer le frais ${fee.label}`}
+                            className="rounded-md p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-700 transition-colors"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot className="bg-slate-50/80 border-t border-slate-200">
+              <tr>
+                <td colSpan={3} className="py-3 px-4 text-right text-sm font-semibold text-[#19283E]">
+                  {opts.subtotalLabel}
+                </td>
+                <td className="py-3 px-4 text-right tabular-nums text-base font-bold text-[#19283E] whitespace-nowrap">
+                  {formatCurrency(opts.subtotalAmount, 'MGA')}
+                </td>
+                <td colSpan={canEditFormalities ? 2 : 1} />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+
+  const renderDocsCard = (opts: {
+    title: string;
+    subtitle: string;
+    docsList: FormalityDocumentItem[];
+    addLabel: string;
+    categoryForNew: FormalityItemCategory;
+    emptyText: string;
+    showConditionsInline?: boolean;
+  }) => (
+    <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+      <div className="px-5 py-4 border-b border-slate-200 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold text-[#19283E]">{opts.title}</h3>
+            <p className="text-xs text-slate-500 mt-0.5">{opts.subtitle}</p>
+          </div>
+          {canEditFormalities && (
+            <button
+              type="button"
+              onClick={() => openCreateDocModal(opts.categoryForNew)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#19283E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#121D2E] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5 text-[#C9A125]" />
+              {opts.addLabel}
+            </button>
+          )}
+        </div>
+
+        {opts.showConditionsInline && activeConditions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span className="text-xs font-medium text-slate-500">Conditions actives :</span>
+            {activeConditions.map((cond) => {
+              const included = !excludedConditions.has(cond);
+              return (
+                <button
+                  key={cond}
+                  type="button"
+                  onClick={() => toggleConditionFilter(cond)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium border transition-colors whitespace-nowrap ${
+                    included
+                      ? 'bg-[#19283E] text-white border-[#19283E]'
+                      : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-50 line-through'
+                  }`}
+                >
+                  {cond}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {opts.docsList.length === 0 ? (
+        <div className="p-6 text-center text-sm text-slate-500">{opts.emptyText}</div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50/80 text-xs text-slate-500 border-b border-slate-200">
+              <tr>
+                <th className="py-2.5 px-4 text-left font-medium w-20">Nombre</th>
+                <th className="py-2.5 px-4 text-left font-medium">Document à fournir</th>
+                <th className="py-2.5 px-4 text-left font-medium">Observations</th>
+                <th className="py-2.5 px-4 text-left font-medium">Conditions</th>
+                {canEditFormalities && (
+                  <th className="py-2.5 px-4 text-right font-medium w-24">Actions</th>
+                )}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {opts.docsList.map((docItem) => {
+                const isExcluded =
+                  Boolean(docItem.conditions.trim()) &&
+                  excludedConditions.has(docItem.conditions.trim());
+                return (
+                  <tr
+                    key={docItem.id}
+                    className={`transition-colors ${
+                      isExcluded ? 'bg-slate-50/60 opacity-45' : 'hover:bg-slate-50/70'
+                    }`}
+                  >
+                    <td className="py-3 px-4 tabular-nums font-medium text-slate-700">
+                      {docItem.quantity}
+                    </td>
+                    <td className="py-3 px-4 text-slate-900 font-medium">{docItem.label}</td>
+                    <td className="py-3 px-4 text-xs text-slate-600">
+                      {docItem.observations || '—'}
+                    </td>
+                    <td className="py-3 px-4 text-xs text-slate-700">
+                      {docItem.conditions || 'Commun (tous dossiers)'}
+                    </td>
+                    {canEditFormalities && (
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditDocModal(docItem)}
+                            aria-label={`Modifier le document ${docItem.label}`}
+                            className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#19283E] transition-colors"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeleteTarget({
+                                type: 'doc',
+                                id: docItem.id,
+                                label: docItem.label,
+                              })
+                            }
+                            aria-label={`Supprimer le document ${docItem.label}`}
+                            className="rounded-md p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-700 transition-colors"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="space-y-6">
@@ -1004,7 +1303,11 @@ export function FormalitiesPage() {
                 </div>
 
                 {/* Capital Simulator + Totals Strip */}
-                <div className="pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+                <div
+                  className={`pt-4 border-t border-slate-100 grid grid-cols-1 gap-4 items-end ${
+                    isRegulatedPack ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'
+                  }`}
+                >
                   <div>
                     <label
                       htmlFor="capital-simulator-input"
@@ -1022,165 +1325,98 @@ export function FormalitiesPage() {
                       className="tabular-nums w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-sm font-medium text-[#19283E] focus:border-[#19283E] focus:bg-white focus:outline-none"
                     />
                   </div>
-                  <div className="sm:text-right">
-                    <p className="text-xs text-slate-500">Documents retenus</p>
-                    <p className="tabular-nums text-lg font-bold text-[#19283E]">
-                      {visibleClientDocs.length} / {activeDocs.length}
-                    </p>
-                  </div>
-                  <div className="sm:text-right">
-                    <p className="text-xs text-slate-500">Sous-total frais administratifs</p>
-                    <p className="tabular-nums text-xl font-bold text-[#19283E]">
-                      {formatCurrency(activeFeesTotal, 'MGA')}
-                    </p>
-                  </div>
+
+                  {isRegulatedPack ? (
+                    <>
+                      <div className="sm:text-right">
+                        <p className="text-xs text-slate-500">Frais de base</p>
+                        <p className="tabular-nums text-base font-bold text-[#19283E]">
+                          {formatCurrency(baseFeesTotal, 'MGA')}
+                        </p>
+                      </div>
+                      <div className="sm:text-right">
+                        <p className="text-xs text-slate-500">Frais spécifiques</p>
+                        <p className="tabular-nums text-base font-bold text-[#19283E]">
+                          {formatCurrency(specificFeesTotal, 'MGA')}
+                        </p>
+                      </div>
+                      <div className="sm:text-right">
+                        <p className="text-xs text-slate-500">
+                          Total frais · Docs ({visibleClientDocs.length}/{activeDocs.length})
+                        </p>
+                        <p className="tabular-nums text-xl font-bold text-[#19283E]">
+                          {formatCurrency(activeFeesTotal, 'MGA')}
+                        </p>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="sm:text-right">
+                        <p className="text-xs text-slate-500">Documents retenus</p>
+                        <p className="tabular-nums text-lg font-bold text-[#19283E]">
+                          {visibleClientDocs.length} / {activeDocs.length}
+                        </p>
+                      </div>
+                      <div className="sm:text-right">
+                        <p className="text-xs text-slate-500">Sous-total frais administratifs</p>
+                        <p className="tabular-nums text-xl font-bold text-[#19283E]">
+                          {formatCurrency(activeFeesTotal, 'MGA')}
+                        </p>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
               {/* Section 1: Frais Administratifs */}
-              <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-5 py-4 border-b border-slate-200">
-                  <div>
-                    <h3 className="text-base font-semibold text-[#19283E]">
-                      1. Frais administratifs
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Les lignes basées sur un % du capital s’ajustent automatiquement selon le capital simulé ci-dessus.
-                    </p>
-                  </div>
-                  {canEditFormalities && (
-                    <button
-                      type="button"
-                      onClick={openCreateFeeModal}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#19283E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#121D2E] transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <Plus className="h-3.5 w-3.5 text-[#C9A125]" />
-                      Ajouter un frais
-                    </button>
-                  )}
-                </div>
+              {isRegulatedPack ? (
+                <>
+                  {renderFeesCard({
+                    title: '1A. Frais administratifs de base',
+                    subtitle:
+                      'Frais de constitution ou formalité de base applicables quel que soit l’agrément.',
+                    feesList: baseFees,
+                    subtotalLabel: 'Sous-total frais administratifs de base',
+                    subtotalAmount: baseFeesTotal,
+                    addLabel: 'Ajouter un frais de base',
+                    categoryForNew: 'base',
+                    emptyText: 'Aucun frais administratif de base configuré.',
+                  })}
 
-                {activeFees.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-slate-500">
-                    Aucune ligne de frais administratif configurée pour ce dossier.
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead className="bg-slate-50/80 text-xs text-slate-500 border-b border-slate-200">
-                        <tr>
-                          <th className="py-2.5 px-4 text-left font-medium w-16">Qté</th>
-                          <th className="py-2.5 px-4 text-left font-medium">Détails</th>
-                          <th className="py-2.5 px-4 text-right font-medium whitespace-nowrap">
-                            Base / Taux
-                          </th>
-                          <th className="py-2.5 px-4 text-right font-medium whitespace-nowrap">
-                            Montant (Ar)
-                          </th>
-                          <th className="py-2.5 px-4 text-left font-medium">Conditions</th>
-                          {canEditFormalities && (
-                            <th className="py-2.5 px-4 text-right font-medium w-24">Actions</th>
-                          )}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {activeFees.map((fee) => {
-                          const lineTotal = computeAdminFeeLineTotal(fee, simulatedCapital);
-                          const rateDisplay =
-                            fee.calculationMode === 'capital_percentage'
-                              ? `${fee.ratePercentage ?? 0}% (min ${formatCurrency(fee.minimumAmount ?? 0, 'MGA')})`
-                              : formatCurrency(fee.unitRate, 'MGA');
-
-                          return (
-                            <tr key={fee.id} className="hover:bg-slate-50/70 transition-colors">
-                              <td className="py-3 px-4 tabular-nums text-slate-700 font-medium">
-                                {fee.quantity}
-                              </td>
-                              <td className="py-3 px-4 text-slate-900 font-medium">{fee.label}</td>
-                              <td className="py-3 px-4 text-right tabular-nums text-slate-600 whitespace-nowrap">
-                                {rateDisplay}
-                              </td>
-                              <td className="py-3 px-4 text-right tabular-nums font-semibold text-[#19283E] whitespace-nowrap">
-                                {formatCurrency(lineTotal, 'MGA')}
-                              </td>
-                              <td className="py-3 px-4 text-xs text-slate-600">
-                                {fee.conditions || '—'}
-                              </td>
-                              {canEditFormalities && (
-                                <td className="py-3 px-4 text-right whitespace-nowrap">
-                                  <div className="inline-flex items-center gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => openEditFeeModal(fee)}
-                                      aria-label={`Modifier le frais ${fee.label}`}
-                                      className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#19283E] transition-colors"
-                                    >
-                                      <Edit2 className="h-3.5 w-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setDeleteTarget({
-                                          type: 'fee',
-                                          id: fee.id,
-                                          label: fee.label,
-                                        })
-                                      }
-                                      aria-label={`Supprimer le frais ${fee.label}`}
-                                      className="rounded-md p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-700 transition-colors"
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </button>
-                                  </div>
-                                </td>
-                              )}
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                      <tfoot className="bg-slate-50/80 border-t border-slate-200">
-                        <tr>
-                          <td colSpan={3} className="py-3 px-4 text-right text-sm font-semibold text-[#19283E]">
-                            Sous-total frais administratifs
-                          </td>
-                          <td className="py-3 px-4 text-right tabular-nums text-base font-bold text-[#19283E] whitespace-nowrap">
-                            {formatCurrency(activeFeesTotal, 'MGA')}
-                          </td>
-                          <td colSpan={canEditFormalities ? 2 : 1} />
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
-                )}
-              </div>
+                  {renderFeesCard({
+                    title: '1B. Frais administratifs spécifiques à l’activité',
+                    subtitle:
+                      'Droits d’agrément, autorisations sectorielles et frais spécifiques à l’activité réglementée.',
+                    feesList: specificFees,
+                    subtotalLabel: 'Sous-total frais spécifiques à l’activité',
+                    subtotalAmount: specificFeesTotal,
+                    addLabel: 'Ajouter un frais spécifique',
+                    categoryForNew: 'specific',
+                    emptyText: 'Aucun frais spécifique à l’activité configuré.',
+                  })}
+                </>
+              ) : (
+                renderFeesCard({
+                  title: '1. Frais administratifs',
+                  subtitle:
+                    'Les lignes basées sur un % du capital s’ajustent automatiquement selon le capital simulé ci-dessus.',
+                  feesList: activeFees,
+                  subtotalLabel: 'Sous-total frais administratifs',
+                  subtotalAmount: activeFeesTotal,
+                  addLabel: 'Ajouter un frais',
+                  categoryForNew: 'base',
+                  emptyText: 'Aucune ligne de frais administratif configurée pour ce dossier.',
+                })
+              )}
 
               {/* Section 2: Liste des documents à fournir */}
-              <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-200 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    <div>
-                      <h3 className="text-base font-semibold text-[#19283E]">
-                        2. Liste des documents à fournir
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Décochez une condition ci-dessous pour filtrer la liste avant de copier le dossier client.
-                      </p>
-                    </div>
-                    {canEditFormalities && (
-                      <button
-                        type="button"
-                        onClick={openCreateDocModal}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#19283E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#121D2E] transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <Plus className="h-3.5 w-3.5 text-[#C9A125]" />
-                        Ajouter un document
-                      </button>
-                    )}
-                  </div>
-
+              {isRegulatedPack ? (
+                <>
                   {activeConditions.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <span className="text-xs font-medium text-slate-500">Conditions actives :</span>
+                    <div className="rounded-xl border border-slate-200 bg-white px-5 py-3.5 flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-medium text-slate-500">
+                        Filtrer les conditions :
+                      </span>
                       {activeConditions.map((cond) => {
                         const included = !excludedConditions.has(cond);
                         return (
@@ -1200,86 +1436,38 @@ export function FormalitiesPage() {
                       })}
                     </div>
                   )}
-                </div>
 
-                {activeDocs.length === 0 ? (
-                  <div className="p-6 text-center text-sm text-slate-500">
-                    Aucun document configuré pour ce dossier.
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead className="bg-slate-50/80 text-xs text-slate-500 border-b border-slate-200">
-                        <tr>
-                          <th className="py-2.5 px-4 text-left font-medium w-20">Nombre</th>
-                          <th className="py-2.5 px-4 text-left font-medium">Document à fournir</th>
-                          <th className="py-2.5 px-4 text-left font-medium">Observations</th>
-                          <th className="py-2.5 px-4 text-left font-medium">Conditions</th>
-                          {canEditFormalities && (
-                            <th className="py-2.5 px-4 text-right font-medium w-24">Actions</th>
-                          )}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {activeDocs.map((docItem) => {
-                          const isExcluded =
-                            Boolean(docItem.conditions.trim()) &&
-                            excludedConditions.has(docItem.conditions.trim());
-                          return (
-                            <tr
-                              key={docItem.id}
-                              className={`transition-colors ${
-                                isExcluded ? 'bg-slate-50/60 opacity-45' : 'hover:bg-slate-50/70'
-                              }`}
-                            >
-                              <td className="py-3 px-4 tabular-nums font-medium text-slate-700">
-                                {docItem.quantity}
-                              </td>
-                              <td className="py-3 px-4 text-slate-900 font-medium">
-                                {docItem.label}
-                              </td>
-                              <td className="py-3 px-4 text-xs text-slate-600">
-                                {docItem.observations || '—'}
-                              </td>
-                              <td className="py-3 px-4 text-xs text-slate-700">
-                                {docItem.conditions || 'Commun (tous dossiers)'}
-                              </td>
-                              {canEditFormalities && (
-                                <td className="py-3 px-4 text-right whitespace-nowrap">
-                                  <div className="inline-flex items-center gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => openEditDocModal(docItem)}
-                                      aria-label={`Modifier le document ${docItem.label}`}
-                                      className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#19283E] transition-colors"
-                                    >
-                                      <Edit2 className="h-3.5 w-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setDeleteTarget({
-                                          type: 'doc',
-                                          id: docItem.id,
-                                          label: docItem.label,
-                                        })
-                                      }
-                                      aria-label={`Supprimer le document ${docItem.label}`}
-                                      className="rounded-md p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-700 transition-colors"
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </button>
-                                  </div>
-                                </td>
-                              )}
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
+                  {renderDocsCard({
+                    title: '2A. Liste des documents à fournir de base',
+                    subtitle: 'Pièces communes exigées pour la formalité juridique de base.',
+                    docsList: baseDocs,
+                    addLabel: 'Ajouter un document de base',
+                    categoryForNew: 'base',
+                    emptyText: 'Aucun document de base configuré.',
+                  })}
+
+                  {renderDocsCard({
+                    title: '2B. Liste des documents à fournir pour l’agrément',
+                    subtitle:
+                      'Pièces complémentaires requises pour l’obtention de l’agrément ou de l’autorisation d’exercer.',
+                    docsList: specificDocs,
+                    addLabel: 'Ajouter un document pour l’agrément',
+                    categoryForNew: 'specific',
+                    emptyText: 'Aucun document d’agrément configuré.',
+                  })}
+                </>
+              ) : (
+                renderDocsCard({
+                  title: '2. Liste des documents à fournir',
+                  subtitle:
+                    'Décochez une condition ci-dessous pour filtrer la liste avant de copier le dossier client.',
+                  docsList: activeDocs,
+                  addLabel: 'Ajouter un document',
+                  categoryForNew: 'base',
+                  emptyText: 'Aucun document configuré pour ce dossier.',
+                  showConditionsInline: true,
+                })
+              )}
             </div>
           )}
         </div>
@@ -1340,10 +1528,10 @@ export function FormalitiesPage() {
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#19283E] focus:outline-none"
               >
                 {packLegalForm &&
-                  !LEGAL_STATUS_OPTIONS.includes(
-                    packLegalForm as (typeof LEGAL_STATUS_OPTIONS)[number]
+                  !FORMALITY_LEGAL_STATUS_OPTIONS.includes(
+                    packLegalForm as (typeof FORMALITY_LEGAL_STATUS_OPTIONS)[number]
                   ) && <option value={packLegalForm}>{packLegalForm}</option>}
-                {LEGAL_STATUS_OPTIONS.map((opt) => (
+                {FORMALITY_LEGAL_STATUS_OPTIONS.map((opt) => (
                   <option key={opt} value={opt}>
                     {opt}
                   </option>
@@ -1512,6 +1700,26 @@ export function FormalitiesPage() {
             </label>
           </div>
 
+          {activePack?.activityType === 'Réglementée' && (
+            <div>
+              <label htmlFor="reuse-target-category" className="block text-xs font-medium text-slate-700 mb-1">
+                Destination dans ce dossier réglementé
+              </label>
+              <select
+                id="reuse-target-category"
+                value={reuseTargetCategory}
+                onChange={(e) =>
+                  setReuseTargetCategory(e.target.value as 'preserve' | FormalityItemCategory)
+                }
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#19283E] focus:outline-none"
+              >
+                <option value="preserve">Conserver l’origine (dossier non réglementé → de base)</option>
+                <option value="base">Placer dans les sections « de base »</option>
+                <option value="specific">Placer dans les sections « spécifiques / agrément »</option>
+              </select>
+            </div>
+          )}
+
           <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
             <button
               type="button"
@@ -1540,6 +1748,23 @@ export function FormalitiesPage() {
         maxWidthClass="max-w-lg"
       >
         <form onSubmit={handleSaveFee} className="space-y-4">
+          {activePack?.activityType === 'Réglementée' && (
+            <div>
+              <label htmlFor="fee-category-select" className="block text-xs font-medium text-slate-700 mb-1">
+                Section de frais
+              </label>
+              <select
+                id="fee-category-select"
+                value={feeCategory}
+                onChange={(e) => setFeeCategory(e.target.value as FormalityItemCategory)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#19283E] focus:outline-none"
+              >
+                <option value="base">Frais administratifs de base</option>
+                <option value="specific">Frais administratifs spécifiques à l’activité</option>
+              </select>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
               Détails / Libellé du frais
@@ -1672,6 +1897,23 @@ export function FormalitiesPage() {
         maxWidthClass="max-w-lg"
       >
         <form onSubmit={handleSaveDoc} className="space-y-4">
+          {activePack?.activityType === 'Réglementée' && (
+            <div>
+              <label htmlFor="doc-category-select" className="block text-xs font-medium text-slate-700 mb-1">
+                Section de documents
+              </label>
+              <select
+                id="doc-category-select"
+                value={docCategory}
+                onChange={(e) => setDocCategory(e.target.value as FormalityItemCategory)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#19283E] focus:outline-none"
+              >
+                <option value="base">Liste des documents à fournir de base</option>
+                <option value="specific">Liste des documents à fournir pour l’agrément</option>
+              </select>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Nombre</label>

@@ -165,3 +165,69 @@ test('buildClonedItemsForPack copies fees and documents with sequential orderInd
   assert.equal(cloned.fees[0].orderIndex, 3);
   assert.equal(cloned.documents[0].orderIndex, 2);
 });
+
+test('Réglementée packs separate base vs specific fees and base vs agrément documents in summary and CSV', () => {
+  const regPack = {
+    ...DEFAULT_FORMALITY_PACKS[3],
+    id: 'form-pack-reg-test',
+    activityType: 'Réglementée' as const,
+    legalForm: 'SA/SAU',
+    title: 'Création SA/SAU — Avec domiciliation (Activité réglementée)',
+  };
+  const fees = [
+    {
+      ...DEFAULT_FORMALITY_ADMIN_FEES[0],
+      id: 'reg-fee-1',
+      packId: regPack.id,
+      category: 'base' as const,
+      label: 'Immatriculation RCS',
+      calculationMode: 'fixed' as const,
+      unitRate: 18000,
+      amount: 18000,
+      orderIndex: 0,
+    },
+    {
+      ...DEFAULT_FORMALITY_ADMIN_FEES[0],
+      id: 'reg-fee-2',
+      packId: regPack.id,
+      category: 'specific' as const,
+      label: 'Frais dossier agrément sectoriel',
+      calculationMode: 'fixed' as const,
+      unitRate: 120000,
+      amount: 120000,
+      orderIndex: 1,
+    },
+  ];
+  const docs = [
+    {
+      ...DEFAULT_FORMALITY_DOCUMENTS[0],
+      id: 'reg-doc-1',
+      packId: regPack.id,
+      category: 'base' as const,
+      label: 'Certificat de résidence Originale',
+      orderIndex: 0,
+    },
+    {
+      ...DEFAULT_FORMALITY_DOCUMENTS[0],
+      id: 'reg-doc-2',
+      packId: regPack.id,
+      category: 'specific' as const,
+      label: 'Attestation capacité financière / diplôme gérant',
+      orderIndex: 1,
+    },
+  ];
+
+  const summary = formatPackSummaryForClient({ pack: regPack, fees, documents: docs });
+  assert.match(summary, /1\. FRAIS ADMINISTRATIFS DE BASE/);
+  assert.match(summary, /2\. FRAIS ADMINISTRATIFS SPÉCIFIQUES À L'ACTIVITÉ/);
+  assert.match(summary, /3\. LISTE DES DOCUMENTS À FOURNIR DE BASE/);
+  assert.match(summary, /4\. LISTE DES DOCUMENTS À FOURNIR POUR L'AGRÉMENT/);
+
+  const csv = exportFormalitiesToCsv([regPack], fees, docs);
+  const reparsed = parseFormalitiesCsv(csv);
+  assert.equal(reparsed.length, 1);
+  assert.equal(reparsed[0].fees[0].category, 'base');
+  assert.equal(reparsed[0].fees[1].category, 'specific');
+  assert.equal(reparsed[0].documents[0].category, 'base');
+  assert.equal(reparsed[0].documents[1].category, 'specific');
+});
