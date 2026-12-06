@@ -47,6 +47,7 @@ import {
   mergeContactRecords,
   normalizePersistedCompanyId,
   parseFormattedDescriptionLines,
+  partitionContactsForCompany,
   recalculateInvoiceWithPayments,
   removeManagedCatalogValue,
   renameManagedCatalogValue,
@@ -1344,6 +1345,10 @@ test('formatCompanyRecipientName appends legalStatus unless already present at e
     formatCompanyRecipientName({ legalName: 'Studio Sans Statut', legalStatus: '' }),
     'Studio Sans Statut'
   );
+  assert.equal(
+    formatCompanyRecipientName({ legalName: '', tradeName: 'CURLY AHO', legalStatus: 'SA' }),
+    'CURLY AHO SA'
+  );
   assert.equal(formatCompanyRecipientName(null), '');
 });
 
@@ -1425,6 +1430,21 @@ test('Bidirectional contact/company client selection auto-fills cleanly without 
   assert.equal(normalizePersistedCompanyId(INDIVIDUAL_COMPANY_SELECT_VALUE), '');
   assert.equal(normalizePersistedCompanyId(''), '');
   assert.equal(normalizePersistedCompanyId('comp-a'), 'comp-a');
+
+  // Partitioning contacts puts affiliated company contacts or individual contacts first cleanly
+  const partCompany = partitionContactsForCompany(contacts, 'comp-a', companies);
+  assert.equal(partCompany.mode, 'company');
+  assert.deepEqual(partCompany.primaryGroup.map((c) => c.id), ['ct-a1', 'ct-a2']);
+  assert.deepEqual(partCompany.secondaryGroup.map((c) => c.id), ['ct-b1', 'ct-part-1', 'ct-part-2']);
+
+  const partIndiv = partitionContactsForCompany(contacts, INDIVIDUAL_COMPANY_SELECT_VALUE, companies);
+  assert.equal(partIndiv.mode, 'individual');
+  assert.deepEqual(partIndiv.primaryGroup.map((c) => c.id), ['ct-part-1', 'ct-part-2']);
+  assert.deepEqual(partIndiv.secondaryGroup.map((c) => c.id), ['ct-a1', 'ct-a2', 'ct-b1']);
+
+  const partAll = partitionContactsForCompany(contacts, '', companies);
+  assert.equal(partAll.mode, 'all');
+  assert.equal(partAll.primaryGroup.length, contacts.length);
 });
 
 test('Only active super_admin users are authorized to delete quotes and invoices', () => {
