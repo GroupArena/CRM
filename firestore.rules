@@ -972,7 +972,7 @@ service cloud.firestore {
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
         && hasEntityAccess(existing().entityId);
-      allow delete: if isManagerOrAbove() && isValidId(quoteId) && hasEntityAccess(existing().entityId);
+      allow delete: if isSuperAdmin() && isValidId(quoteId);
     }
 
     match /quoteItems/{itemId} {
@@ -984,10 +984,13 @@ service cloud.firestore {
         && incoming().id == existing().id && incoming().entityId == existing().entityId
         && incoming().quoteId == existing().quoteId && hasEntityAccess(existing().entityId);
       allow delete: if isValidId(itemId)
-        && hasEntityAccess(existing().entityId)
         && (
-          isManagerOrAbove()
-          || (canWriteCrmData() && existsAfter(/databases/$(database)/documents/quotes/$(existing().quoteId)))
+          isSuperAdmin()
+          || (
+            canWriteCrmData()
+            && hasEntityAccess(existing().entityId)
+            && existsAfter(/databases/$(database)/documents/quotes/$(existing().quoteId))
+          )
         );
     }
 

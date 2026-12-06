@@ -641,6 +641,124 @@ export async function recordPaymentAndUpdateInvoice(
   }
 }
 
+async function commitBatchOps(
+  ops: Array<(batch: ReturnType<typeof writeBatch>) => void>
+): Promise<void> {
+  if (!db || ops.length === 0) return;
+  const CHUNK_SIZE = 450;
+  for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + CHUNK_SIZE)) {
+      op(batch);
+    }
+    await batch.commit();
+  }
+}
+
+export async function deleteQuoteWithCascade(
+  quoteId: string,
+  fallbackItemIds: string[] = []
+): Promise<void> {
+  if (!db) throw new Error('Firestore non initialisé.');
+  const firestoreDb = db;
+  try {
+    const [itemsSnap, linkedInvoicesSnap] = await Promise.all([
+      getDocs(query(collection(firestoreDb, 'quoteItems'), where('quoteId', '==', quoteId))),
+      getDocs(query(collection(firestoreDb, 'invoices'), where('quoteId', '==', quoteId))),
+    ]);
+
+    const itemIds = new Set<string>(fallbackItemIds.filter(Boolean));
+    for (const d of itemsSnap.docs) itemIds.add(d.id);
+
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    for (const itemId of itemIds) {
+      ops.push((batch) => batch.delete(doc(firestoreDb, 'quoteItems', itemId)));
+    }
+    for (const invDoc of linkedInvoicesSnap.docs) {
+      ops.push((batch) =>
+        batch.update(doc(firestoreDb, 'invoices', invDoc.id), {
+          quoteId: deleteField(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    ops.push((batch) => batch.delete(doc(firestoreDb, 'quotes', quoteId)));
+
+    await commitBatchOps(ops);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `quotes/${quoteId}`);
+  }
+}
+
+export async function deleteInvoiceWithCascade(
+  invoiceId: string,
+  fallback?: {
+    itemIds?: string[];
+    paymentIds?: string[];
+    notificationIds?: string[];
+  }
+): Promise<void> {
+  if (!db) throw new Error('Firestore non initialisé.');
+  const firestoreDb = db;
+  try {
+    const [itemsSnap, paymentsSnap, notificationsSnap, convertedQuotesSnap, depositConsumersSnap] =
+      await Promise.all([
+        getDocs(query(collection(firestoreDb, 'invoiceItems'), where('invoiceId', '==', invoiceId))),
+        getDocs(query(collection(firestoreDb, 'payments'), where('invoiceId', '==', invoiceId))),
+        getDocs(query(collection(firestoreDb, 'notifications'), where('invoiceId', '==', invoiceId))),
+        getDocs(query(collection(firestoreDb, 'quotes'), where('convertedInvoiceId', '==', invoiceId))),
+        getDocs(
+          query(collection(firestoreDb, 'invoices'), where('deductedDepositInvoiceId', '==', invoiceId))
+        ),
+      ]);
+
+    const itemIds = new Set<string>((fallback?.itemIds ?? []).filter(Boolean));
+    for (const d of itemsSnap.docs) itemIds.add(d.id);
+
+    const paymentIds = new Set<string>((fallback?.paymentIds ?? []).filter(Boolean));
+    for (const d of paymentsSnap.docs) paymentIds.add(d.id);
+
+    const notificationIds = new Set<string>((fallback?.notificationIds ?? []).filter(Boolean));
+    for (const d of notificationsSnap.docs) notificationIds.add(d.id);
+
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+    for (const itemId of itemIds) {
+      ops.push((batch) => batch.delete(doc(firestoreDb, 'invoiceItems', itemId)));
+    }
+    for (const payId of paymentIds) {
+      ops.push((batch) => batch.delete(doc(firestoreDb, 'payments', payId)));
+    }
+    for (const notifId of notificationIds) {
+      ops.push((batch) => batch.delete(doc(firestoreDb, 'notifications', notifId)));
+    }
+    for (const quoteDoc of convertedQuotesSnap.docs) {
+      const qData = quoteDoc.data();
+      const updatePayload: Record<string, unknown> = {
+        convertedInvoiceId: deleteField(),
+        updatedAt: serverTimestamp(),
+      };
+      if (qData.status === 'Converti en facture') {
+        updatePayload.status = 'Accepté';
+      }
+      ops.push((batch) => batch.update(doc(firestoreDb, 'quotes', quoteDoc.id), updatePayload));
+    }
+    for (const consumerDoc of depositConsumersSnap.docs) {
+      if (consumerDoc.id === invoiceId) continue;
+      ops.push((batch) =>
+        batch.update(doc(firestoreDb, 'invoices', consumerDoc.id), {
+          deductedDepositInvoiceId: deleteField(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    ops.push((batch) => batch.delete(doc(firestoreDb, 'invoices', invoiceId)));
+
+    await commitBatchOps(ops);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `invoices/${invoiceId}`);
+  }
+}
+
 // --- Existing Prospect, Action, Deal, Entity, User, Tag, Settings, AuditLog ---
 export async function saveProspectDoc(
   prospect: Prospect,

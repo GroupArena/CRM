@@ -1,20 +1,27 @@
 import { useState } from 'react';
-import { ArrowRightCircle, CheckCircle2, Download, XCircle } from 'lucide-react';
+import { ArrowRightCircle, CheckCircle2, Download, Trash2, XCircle } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { QuoteStatusBadge } from '../ui/StatusBadge';
 import { A4DocumentSheet } from './A4DocumentSheet';
 import { useCrm } from '../../context/CrmContext';
 import { useAuth } from '../../hooks/useAuth';
 import type { Quote } from '../../types';
+import { canDeleteQuotes } from '../../utils/billingLogic';
 import { exportQuotePdf } from '../../utils/pdfExport';
 
 interface QuoteDocumentModalProps {
   open: boolean;
   onClose: () => void;
   quote: Quote | null;
+  onRequestDelete?: (quote: Quote) => void;
 }
 
-export function QuoteDocumentModal({ open, onClose, quote }: QuoteDocumentModalProps) {
+export function QuoteDocumentModal({
+  open,
+  onClose,
+  quote,
+  onRequestDelete,
+}: QuoteDocumentModalProps) {
   const {
     entities,
     quoteItems,
@@ -25,7 +32,8 @@ export function QuoteDocumentModal({ open, onClose, quote }: QuoteDocumentModalP
     convertQuoteToInvoice,
     addToast,
   } = useCrm();
-  const { canWriteCrm } = useAuth();
+  const { canWriteCrm, user } = useAuth();
+  const canDeleteQuote = canDeleteQuotes(user);
   const [busyAction, setBusyAction] = useState(false);
 
   if (!quote) return null;
@@ -110,6 +118,18 @@ export function QuoteDocumentModal({ open, onClose, quote }: QuoteDocumentModalP
               >
                 <ArrowRightCircle className="h-3.5 w-3.5" />
                 Convertir en facture
+              </button>
+            )}
+
+            {canDeleteQuote && onRequestDelete && (
+              <button
+                type="button"
+                disabled={busyAction}
+                onClick={() => onRequestDelete(quote)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Supprimer
               </button>
             )}
 

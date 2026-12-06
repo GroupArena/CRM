@@ -12,6 +12,7 @@ import {
   Clock,
   Lock,
   FileSpreadsheet,
+  Trash2,
 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { useAuth } from '../hooks/useAuth';
@@ -27,10 +28,13 @@ import { InvoiceFormModal } from '../components/crm/InvoiceFormModal';
 import { InvoiceDocumentModal } from '../components/crm/InvoiceDocumentModal';
 import { PaymentFormModal } from '../components/crm/PaymentFormModal';
 import { AccountingReportModal } from '../components/crm/AccountingReportModal';
+import { ConfirmDeleteDocumentModal } from '../components/crm/ConfirmDeleteDocumentModal';
 import { formatCurrency, formatDateFr } from '../utils/crmLogic';
 import {
+  canDeleteInvoices,
   canSendInvoiceToClient,
   canValidateInvoices,
+  formatCompanyRecipientName,
   getEffectiveInvoiceApprovalStatus,
   resolveInvoiceStatus,
 } from '../utils/billingLogic';
@@ -43,11 +47,14 @@ export function InvoicesPage() {
     scopedInvoices,
     invoices,
     invoiceItems,
+    payments,
+    quotes,
     contacts,
     companies,
     legalSettings,
     globalSearch,
     approveInvoice,
+    deleteInvoice,
     addToast,
   } = useCrm();
   const { canWriteCrm, user } = useAuth();
@@ -59,11 +66,13 @@ export function InvoicesPage() {
   const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
   const [previewInvoiceId, setPreviewInvoiceId] = useState<string | null>(null);
+  const [confirmDeleteInvoice, setConfirmDeleteInvoice] = useState<Invoice | null>(null);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [paymentInvoice, setPaymentInvoice] = useState<Invoice | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
 
   const isSuperAdmin = canValidateInvoices(user);
+  const canDeleteInvoice = canDeleteInvoices(user);
   const todayIso = new Date().toISOString();
 
   useEffect(() => {
@@ -482,6 +491,18 @@ export function InvoicesPage() {
                               <Edit2 className="h-4 w-4" />
                             </button>
                           )}
+
+                          {canDeleteInvoice && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteInvoice(inv)}
+                              title="Supprimer cette facture"
+                              aria-label={`Supprimer ${inv.invoiceNumber}`}
+                              className="p-1.5 rounded text-slate-500 hover:bg-red-50 hover:text-red-700"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -503,6 +524,75 @@ export function InvoicesPage() {
         open={Boolean(previewInvoice)}
         onClose={closePreviewModal}
         invoice={previewInvoice}
+        onRequestDelete={canDeleteInvoice ? (inv) => setConfirmDeleteInvoice(inv) : undefined}
+      />
+
+      <ConfirmDeleteDocumentModal
+        open={Boolean(confirmDeleteInvoice)}
+        onClose={() => setConfirmDeleteInvoice(null)}
+        onConfirm={async () => {
+          if (!confirmDeleteInvoice) return;
+          const deletedId = confirmDeleteInvoice.id;
+          await deleteInvoice(deletedId);
+          if (previewInvoiceId === deletedId) {
+            closePreviewModal();
+          }
+          if (paymentInvoice?.id === deletedId) {
+            setPaymentInvoice(null);
+            setPaymentModalOpen(false);
+          }
+        }}
+        kind="invoice"
+        documentNumber={confirmDeleteInvoice?.invoiceNumber ?? ''}
+        clientLabel={
+          confirmDeleteInvoice
+            ? formatCompanyRecipientName(
+                companies.find((c) => c.id === confirmDeleteInvoice.companyId)
+              ) ||
+              contacts.find((c) => c.id === confirmDeleteInvoice.contactId)?.fullName ||
+              'Particulier'
+            : ''
+        }
+        amountLabel={
+          confirmDeleteInvoice
+            ? formatCurrency(confirmDeleteInvoice.total, confirmDeleteInvoice.currency)
+            : ''
+        }
+        warningDetails={
+          confirmDeleteInvoice
+            ? (() => {
+                const warnings: string[] = [];
+                const linkedPaymentsCount = payments.filter(
+                  (p) => p.invoiceId === confirmDeleteInvoice.id
+                ).length;
+                if (linkedPaymentsCount > 0) {
+                  warnings.push(
+                    `${linkedPaymentsCount} paiement(s) enregistré(s) sur cette facture seront également supprimé(s) des encaissements.`
+                  );
+                }
+                if (
+                  confirmDeleteInvoice.quoteId ||
+                  quotes.some((q) => q.convertedInvoiceId === confirmDeleteInvoice.id)
+                ) {
+                  warnings.push(
+                    'Le devis d’origine retrouvera le statut « Accepté » sans lien de conversion.'
+                  );
+                }
+                if (
+                  invoices.some(
+                    (i) =>
+                      i.id !== confirmDeleteInvoice.id &&
+                      i.deductedDepositInvoiceId === confirmDeleteInvoice.id
+                  )
+                ) {
+                  warnings.push(
+                    'La facture de solde associée conservera ses montants mais sera déliée de cet acompte.'
+                  );
+                }
+                return warnings;
+              })()
+            : []
+        }
       />
 
       <PaymentFormModal

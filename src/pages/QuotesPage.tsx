@@ -10,6 +10,7 @@ import {
   Edit2,
   Eye,
   FileSpreadsheet,
+  Trash2,
 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { useAuth } from '../hooks/useAuth';
@@ -19,7 +20,9 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { QuoteFormModal } from '../components/crm/QuoteFormModal';
 import { QuoteDocumentModal } from '../components/crm/QuoteDocumentModal';
 import { AccountingReportModal } from '../components/crm/AccountingReportModal';
+import { ConfirmDeleteDocumentModal } from '../components/crm/ConfirmDeleteDocumentModal';
 import { formatCurrency, formatDateFr } from '../utils/crmLogic';
+import { canDeleteQuotes, formatCompanyRecipientName } from '../utils/billingLogic';
 import { exportQuotePdf } from '../utils/pdfExport';
 
 export function QuotesPage() {
@@ -29,22 +32,27 @@ export function QuotesPage() {
     scopedQuotes,
     quotes,
     quoteItems,
+    invoices,
     contacts,
     companies,
     legalSettings,
     globalSearch,
     updateQuoteStatus,
+    deleteQuote,
     convertQuoteToInvoice,
     addToast,
   } = useCrm();
-  const { canWriteCrm } = useAuth();
+  const { canWriteCrm, user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
+
+  const canDeleteQuote = canDeleteQuotes(user);
 
   const [entityFilter, setEntityFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<QuoteStatus | 'all'>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingQuote, setEditingQuote] = useState<Quote | null>(null);
   const [previewQuoteId, setPreviewQuoteId] = useState<string | null>(null);
+  const [confirmDeleteQuote, setConfirmDeleteQuote] = useState<Quote | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
 
   useEffect(() => {
@@ -322,6 +330,18 @@ export function QuotesPage() {
                               <Edit2 className="h-4 w-4" />
                             </button>
                           )}
+
+                          {canDeleteQuote && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteQuote(quote)}
+                              title="Supprimer ce devis"
+                              aria-label={`Supprimer ${quote.quoteNumber}`}
+                              className="p-1.5 rounded text-slate-500 hover:bg-red-50 hover:text-red-700"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -350,6 +370,48 @@ export function QuotesPage() {
           }
         }}
         quote={previewQuote}
+        onRequestDelete={canDeleteQuote ? (q) => setConfirmDeleteQuote(q) : undefined}
+      />
+
+      <ConfirmDeleteDocumentModal
+        open={Boolean(confirmDeleteQuote)}
+        onClose={() => setConfirmDeleteQuote(null)}
+        onConfirm={async () => {
+          if (!confirmDeleteQuote) return;
+          const deletedId = confirmDeleteQuote.id;
+          await deleteQuote(deletedId);
+          if (previewQuoteId === deletedId) {
+            setPreviewQuoteId(null);
+            if (searchParams.has('preview')) {
+              const next = new URLSearchParams(searchParams);
+              next.delete('preview');
+              setSearchParams(next, { replace: true });
+            }
+          }
+        }}
+        kind="quote"
+        documentNumber={confirmDeleteQuote?.quoteNumber ?? ''}
+        clientLabel={
+          confirmDeleteQuote
+            ? formatCompanyRecipientName(
+                companies.find((c) => c.id === confirmDeleteQuote.companyId)
+              ) ||
+              contacts.find((c) => c.id === confirmDeleteQuote.contactId)?.fullName ||
+              'Particulier'
+            : ''
+        }
+        amountLabel={
+          confirmDeleteQuote
+            ? formatCurrency(confirmDeleteQuote.total, confirmDeleteQuote.currency)
+            : ''
+        }
+        warningDetails={
+          confirmDeleteQuote &&
+          (Boolean(confirmDeleteQuote.convertedInvoiceId) ||
+            invoices.some((i) => i.quoteId === confirmDeleteQuote.id))
+            ? ['La facture liée à ce devis sera conservée mais déliée de ce devis.']
+            : []
+        }
       />
 
       <AccountingReportModal

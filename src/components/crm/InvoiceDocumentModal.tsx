@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Download,
   Lock,
+  Trash2,
   XCircle,
   AlertTriangle,
 } from 'lucide-react';
@@ -13,6 +14,7 @@ import { useCrm } from '../../context/CrmContext';
 import { useAuth } from '../../hooks/useAuth';
 import type { Invoice } from '../../types';
 import {
+  canDeleteInvoices,
   canSendInvoiceToClient,
   canValidateInvoices,
   getEffectiveInvoiceApprovalStatus,
@@ -24,9 +26,15 @@ interface InvoiceDocumentModalProps {
   open: boolean;
   onClose: () => void;
   invoice: Invoice | null;
+  onRequestDelete?: (invoice: Invoice) => void;
 }
 
-export function InvoiceDocumentModal({ open, onClose, invoice }: InvoiceDocumentModalProps) {
+export function InvoiceDocumentModal({
+  open,
+  onClose,
+  invoice,
+  onRequestDelete,
+}: InvoiceDocumentModalProps) {
   const {
     entities,
     invoices,
@@ -65,6 +73,7 @@ export function InvoiceDocumentModal({ open, onClose, invoice }: InvoiceDocument
   const approvalStatus = getEffectiveInvoiceApprovalStatus(invoice);
   const effectiveStatus = resolveInvoiceStatus(invoice, new Date().toISOString());
   const isSuperAdmin = canValidateInvoices(user);
+  const canDeleteInvoice = canDeleteInvoices(user);
   const canSendClient = canSendInvoiceToClient(invoice);
 
   const handleDownloadPdf = async () => {
@@ -155,6 +164,18 @@ export function InvoiceDocumentModal({ open, onClose, invoice }: InvoiceDocument
                     Refuser
                   </button>
                 </>
+              )}
+
+              {canDeleteInvoice && onRequestDelete && (
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={() => onRequestDelete(invoice)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Supprimer
+                </button>
               )}
 
               <button

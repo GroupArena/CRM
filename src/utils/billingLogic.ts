@@ -20,6 +20,7 @@ import type {
   Product,
   Quote,
   QuoteItem,
+  QuoteStatus,
   SatisfactionSurvey,
   SequenceChannel,
   SequenceEnrollment,
@@ -636,6 +637,93 @@ export function getClientFiscalInfo(
   };
 }
 
+export const INDIVIDUAL_COMPANY_SELECT_VALUE = '__individual__';
+
+export function normalizePersistedCompanyId(companySelectValue: string): string {
+  if (!companySelectValue || companySelectValue === INDIVIDUAL_COMPANY_SELECT_VALUE) {
+    return '';
+  }
+  return companySelectValue;
+}
+
+export function formatCompanyRecipientName(
+  company?: Pick<Company, 'legalName' | 'legalStatus'> | null
+): string {
+  const legalName = (company?.legalName ?? '').trim();
+  if (!legalName) return '';
+  const legalStatus = (company?.legalStatus ?? '').trim();
+  if (!legalStatus || legalStatus.toLowerCase() === 'autre') {
+    return legalName;
+  }
+  const escapedStatus = legalStatus.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const alreadyHasStatusAtEnd = new RegExp(`(?:^|[\\s,.-])${escapedStatus}$`, 'i').test(
+    legalName
+  );
+  return alreadyHasStatusAtEnd ? legalName : `${legalName} ${legalStatus}`;
+}
+
+export function resolveClientSelectionOnContactChange(
+  nextContactId: string,
+  contacts: Pick<Contact, 'id' | 'companyId'>[]
+): { contactId: string; companySelectValue: string } {
+  if (!nextContactId) {
+    return { contactId: '', companySelectValue: '' };
+  }
+  const matchedContact = contacts.find((c) => c.id === nextContactId);
+  if (!matchedContact) {
+    return { contactId: nextContactId, companySelectValue: '' };
+  }
+  return {
+    contactId: nextContactId,
+    companySelectValue: matchedContact.companyId
+      ? matchedContact.companyId
+      : INDIVIDUAL_COMPANY_SELECT_VALUE,
+  };
+}
+
+export function resolveClientSelectionOnCompanyChange(
+  nextCompanySelectValue: string,
+  currentContactId: string,
+  companies: Pick<Company, 'id' | 'primaryContactId'>[],
+  contacts: Pick<Contact, 'id' | 'companyId'>[]
+): { companySelectValue: string; contactId: string } {
+  if (!nextCompanySelectValue) {
+    return { companySelectValue: '', contactId: '' };
+  }
+
+  const currentContact = currentContactId
+    ? contacts.find((c) => c.id === currentContactId)
+    : undefined;
+
+  if (nextCompanySelectValue === INDIVIDUAL_COMPANY_SELECT_VALUE) {
+    return {
+      companySelectValue: INDIVIDUAL_COMPANY_SELECT_VALUE,
+      contactId: currentContact && !currentContact.companyId ? currentContact.id : '',
+    };
+  }
+
+  if (currentContact && currentContact.companyId === nextCompanySelectValue) {
+    return {
+      companySelectValue: nextCompanySelectValue,
+      contactId: currentContact.id,
+    };
+  }
+
+  const company = companies.find((c) => c.id === nextCompanySelectValue);
+  const primaryContact = company?.primaryContactId
+    ? contacts.find((c) => c.id === company.primaryContactId)
+    : undefined;
+  const matchedContact =
+    primaryContact && (!primaryContact.companyId || primaryContact.companyId === nextCompanySelectValue)
+      ? primaryContact
+      : contacts.find((c) => c.companyId === nextCompanySelectValue) ?? primaryContact;
+
+  return {
+    companySelectValue: nextCompanySelectValue,
+    contactId: matchedContact?.id ?? '',
+  };
+}
+
 export function getInvoiceTotalsDisplaySpec(params: {
   kind: 'quote' | 'invoice';
   invoiceType?: InvoiceType;
@@ -734,6 +822,23 @@ export function canSendInvoiceToClient(
 }
 
 export function canValidateInvoices(
+  user: Pick<UserProfile, 'role' | 'active'> | null | undefined
+): boolean {
+  return Boolean(user && user.active && user.role === 'super_admin');
+}
+
+export const QUOTE_DELETE_DENIED_MESSAGE =
+  'Seul un Super Admin actif peut supprimer un devis.';
+export const INVOICE_DELETE_DENIED_MESSAGE =
+  'Seul un Super Admin actif peut supprimer une facture.';
+
+export function canDeleteQuotes(
+  user: Pick<UserProfile, 'role' | 'active'> | null | undefined
+): boolean {
+  return Boolean(user && user.active && user.role === 'super_admin');
+}
+
+export function canDeleteInvoices(
   user: Pick<UserProfile, 'role' | 'active'> | null | undefined
 ): boolean {
   return Boolean(user && user.active && user.role === 'super_admin');
@@ -1634,6 +1739,165 @@ export function computeRemovedLineItemIds(
     removed.push(existing.id);
   }
   return removed;
+}
+
+export interface QuoteDeletionPlan {
+  quoteId: string;
+  removedQuoteItemIds: string[];
+  unlinkedInvoiceIds: string[];
+}
+
+export function buildQuoteDeletionPlan(params: {
+  quoteId: string;
+  quoteItems: Array<Pick<QuoteItem, 'id' | 'quoteId'>>;
+  invoices: Array<Pick<Invoice, 'id' | 'quoteId'>>;
+}): QuoteDeletionPlan {
+  const { quoteId, quoteItems, invoices } = params;
+  return {
+    quoteId,
+    removedQuoteItemIds: quoteItems
+      .filter((item) => item.quoteId === quoteId)
+      .map((item) => item.id),
+    unlinkedInvoiceIds: invoices
+      .filter((inv) => inv.quoteId === quoteId)
+      .map((inv) => inv.id),
+  };
+}
+
+export function applyQuoteDeletionToState(params: {
+  quoteId: string;
+  quotes: Quote[];
+  quoteItems: QuoteItem[];
+  invoices: Invoice[];
+  updatedAtIso?: string;
+}): {
+  quotes: Quote[];
+  quoteItems: QuoteItem[];
+  invoices: Invoice[];
+  plan: QuoteDeletionPlan;
+} {
+  const {
+    quoteId,
+    quotes,
+    quoteItems,
+    invoices,
+    updatedAtIso = new Date().toISOString(),
+  } = params;
+  const plan = buildQuoteDeletionPlan({ quoteId, quoteItems, invoices });
+  const unlinkedSet = new Set(plan.unlinkedInvoiceIds);
+  return {
+    quotes: quotes.filter((q) => q.id !== quoteId),
+    quoteItems: quoteItems.filter((item) => item.quoteId !== quoteId),
+    invoices: invoices.map((inv) => {
+      if (!unlinkedSet.has(inv.id)) return inv;
+      const next = { ...inv, updatedAt: updatedAtIso };
+      delete next.quoteId;
+      return next;
+    }),
+    plan,
+  };
+}
+
+export interface InvoiceDeletionPlan {
+  invoiceId: string;
+  removedInvoiceItemIds: string[];
+  removedPaymentIds: string[];
+  removedNotificationIds: string[];
+  revertedQuoteUpdates: Array<{ quoteId: string; nextStatus: QuoteStatus }>;
+  unlinkedDepositConsumerInvoiceIds: string[];
+}
+
+export function buildInvoiceDeletionPlan(params: {
+  invoiceId: string;
+  invoiceItems: Array<Pick<InvoiceItem, 'id' | 'invoiceId'>>;
+  payments: Array<Pick<Payment, 'id' | 'invoiceId'>>;
+  notifications: Array<Pick<CrmNotification, 'id' | 'invoiceId'>>;
+  quotes: Array<Pick<Quote, 'id' | 'convertedInvoiceId' | 'status'>>;
+  invoices: Array<Pick<Invoice, 'id' | 'deductedDepositInvoiceId'>>;
+}): InvoiceDeletionPlan {
+  const { invoiceId, invoiceItems, payments, notifications, quotes, invoices } = params;
+  return {
+    invoiceId,
+    removedInvoiceItemIds: invoiceItems
+      .filter((item) => item.invoiceId === invoiceId)
+      .map((item) => item.id),
+    removedPaymentIds: payments
+      .filter((p) => p.invoiceId === invoiceId)
+      .map((p) => p.id),
+    removedNotificationIds: notifications
+      .filter((n) => n.invoiceId === invoiceId)
+      .map((n) => n.id),
+    revertedQuoteUpdates: quotes
+      .filter((q) => q.convertedInvoiceId === invoiceId)
+      .map((q) => ({
+        quoteId: q.id,
+        nextStatus: q.status === 'Converti en facture' ? 'Accepté' : q.status,
+      })),
+    unlinkedDepositConsumerInvoiceIds: invoices
+      .filter((inv) => inv.id !== invoiceId && inv.deductedDepositInvoiceId === invoiceId)
+      .map((inv) => inv.id),
+  };
+}
+
+export function applyInvoiceDeletionToState(params: {
+  invoiceId: string;
+  invoices: Invoice[];
+  invoiceItems: InvoiceItem[];
+  payments: Payment[];
+  notifications: CrmNotification[];
+  quotes: Quote[];
+  updatedAtIso?: string;
+}): {
+  invoices: Invoice[];
+  invoiceItems: InvoiceItem[];
+  payments: Payment[];
+  notifications: CrmNotification[];
+  quotes: Quote[];
+  plan: InvoiceDeletionPlan;
+} {
+  const {
+    invoiceId,
+    invoices,
+    invoiceItems,
+    payments,
+    notifications,
+    quotes,
+    updatedAtIso = new Date().toISOString(),
+  } = params;
+  const plan = buildInvoiceDeletionPlan({
+    invoiceId,
+    invoiceItems,
+    payments,
+    notifications,
+    quotes,
+    invoices,
+  });
+  const revertedQuoteMap = new Map(
+    plan.revertedQuoteUpdates.map((entry) => [entry.quoteId, entry.nextStatus])
+  );
+  const unlinkedDepositConsumers = new Set(plan.unlinkedDepositConsumerInvoiceIds);
+
+  return {
+    invoices: invoices
+      .filter((inv) => inv.id !== invoiceId)
+      .map((inv) => {
+        if (!unlinkedDepositConsumers.has(inv.id)) return inv;
+        const next = { ...inv, updatedAt: updatedAtIso };
+        delete next.deductedDepositInvoiceId;
+        return next;
+      }),
+    invoiceItems: invoiceItems.filter((item) => item.invoiceId !== invoiceId),
+    payments: payments.filter((p) => p.invoiceId !== invoiceId),
+    notifications: notifications.filter((n) => n.invoiceId !== invoiceId),
+    quotes: quotes.map((q) => {
+      const nextStatus = revertedQuoteMap.get(q.id);
+      if (!nextStatus) return q;
+      const next: Quote = { ...q, status: nextStatus, updatedAt: updatedAtIso };
+      delete next.convertedInvoiceId;
+      return next;
+    }),
+    plan,
+  };
 }
 
 

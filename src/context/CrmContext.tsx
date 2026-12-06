@@ -102,8 +102,10 @@ import {
   checkUserAccountAuthorized,
   createUserDoc,
   deleteCollectionDoc,
+  deleteInvoiceWithCascade,
   deleteProductDoc,
   deleteProspectDoc,
+  deleteQuoteWithCascade,
   deleteTagDoc,
   deleteUserDoc,
   ensureUserProfile,
@@ -156,6 +158,12 @@ import {
 import {
   addDaysToDateIso,
   addManagedCatalogValue,
+  applyInvoiceDeletionToState,
+  applyQuoteDeletionToState,
+  buildInvoiceDeletionPlan,
+  buildQuoteDeletionPlan,
+  canDeleteInvoices,
+  canDeleteQuotes,
   canValidateInvoices,
   computeDocumentTotals,
   computeInvoiceTotals,
@@ -165,10 +173,12 @@ import {
   getEntityShortCode,
   getManagedCatalogList,
   getNextSequenceNumber,
+  INVOICE_DELETE_DENIED_MESSAGE,
   isNotificationUnreadByUser,
   isNotificationVisibleToUser,
   mergeCompanyRecords,
   mergeContactRecords,
+  QUOTE_DELETE_DENIED_MESSAGE,
   recalculateInvoiceWithPayments,
   removeManagedCatalogValue,
   renameManagedCatalogValue,
@@ -365,9 +375,11 @@ interface CrmContextValue {
   createQuote: (payload: QuoteInputPayload) => Promise<Quote>;
   updateQuote: (quote: Quote, lines: LineInput[]) => Promise<void>;
   updateQuoteStatus: (quoteId: string, status: QuoteStatus) => Promise<void>;
+  deleteQuote: (quoteId: string) => Promise<void>;
   convertQuoteToInvoice: (quoteId: string) => Promise<Invoice | null>;
   createInvoice: (payload: InvoiceInputPayload) => Promise<Invoice>;
   updateInvoice: (invoice: Invoice, lines: LineInput[]) => Promise<void>;
+  deleteInvoice: (invoiceId: string) => Promise<void>;
   approveInvoice: (invoiceId: string) => Promise<void>;
   rejectInvoice: (invoiceId: string, reason: string) => Promise<void>;
   recordPayment: (payload: PaymentInputPayload) => Promise<Payment | null>;
@@ -2291,6 +2303,11 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       quoteId,
       entityId: payload.entityId,
       productId: l.productId,
+      lineType: l.lineType === 'discount' ? 'discount' : undefined,
+      discountPercentage:
+        l.lineType === 'discount' && l.discountPercentage !== undefined
+          ? l.discountPercentage
+          : undefined,
       label: l.label,
       description: l.description,
       quantity: l.quantity,
@@ -2346,6 +2363,11 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       quoteId: quote.id,
       entityId: quote.entityId,
       productId: l.productId,
+      lineType: l.lineType === 'discount' ? 'discount' : undefined,
+      discountPercentage:
+        l.lineType === 'discount' && l.discountPercentage !== undefined
+          ? l.discountPercentage
+          : undefined,
       label: l.label,
       description: l.description,
       quantity: l.quantity,
@@ -2401,6 +2423,50 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       `Devis ${updated.quoteNumber} passé au statut « ${status} ».`
     );
     addToast({ type: 'success', title: `Devis ${updated.quoteNumber} → ${status}` });
+  };
+
+  const deleteQuote = async (quoteId: string) => {
+    if (!canDeleteQuotes(currentUser)) {
+      addToast({
+        type: 'error',
+        title: 'Action réservée aux Super Admins',
+        description: QUOTE_DELETE_DENIED_MESSAGE,
+      });
+      throw new Error(QUOTE_DELETE_DENIED_MESSAGE);
+    }
+    const target = quotes.find((q) => q.id === quoteId);
+    const plan = buildQuoteDeletionPlan({ quoteId, quoteItems, invoices });
+    if (authMode === 'demo') {
+      persistDemoState((prev) => {
+        const next = applyQuoteDeletionToState({
+          quoteId,
+          quotes: prev.quotes,
+          quoteItems: prev.quoteItems,
+          invoices: prev.invoices,
+        });
+        return {
+          ...prev,
+          quotes: next.quotes,
+          quoteItems: next.quoteItems,
+          invoices: next.invoices,
+        };
+      });
+    } else {
+      await deleteQuoteWithCascade(quoteId, plan.removedQuoteItemIds);
+    }
+    if (target) {
+      await recordLog(
+        target.entityId,
+        'quote_deleted',
+        'contact',
+        target.contactId,
+        `Devis ${target.quoteNumber} supprimé par ${currentUser?.displayName ?? 'Super Admin'}.`
+      );
+    }
+    addToast({
+      type: 'info',
+      title: target ? `Devis ${target.quoteNumber} supprimé` : 'Devis supprimé',
+    });
   };
 
   const createInvoice = async (payload: InvoiceInputPayload): Promise<Invoice> => {
@@ -2468,6 +2534,11 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       invoiceId,
       entityId: payload.entityId,
       productId: l.productId,
+      lineType: l.lineType === 'discount' ? 'discount' : undefined,
+      discountPercentage:
+        l.lineType === 'discount' && l.discountPercentage !== undefined
+          ? l.discountPercentage
+          : undefined,
       label: l.label,
       description: l.description,
       quantity: l.quantity,
@@ -2588,6 +2659,11 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       invoiceId: invoice.id,
       entityId: invoice.entityId,
       productId: l.productId,
+      lineType: l.lineType === 'discount' ? 'discount' : undefined,
+      discountPercentage:
+        l.lineType === 'discount' && l.discountPercentage !== undefined
+          ? l.discountPercentage
+          : undefined,
       label: l.label,
       description: l.description,
       quantity: l.quantity,
@@ -2627,6 +2703,65 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       });
     }
     addToast({ type: 'success', title: `Facture ${invoice.invoiceNumber} mise à jour` });
+  };
+
+  const deleteInvoice = async (invoiceId: string) => {
+    if (!canDeleteInvoices(currentUser)) {
+      addToast({
+        type: 'error',
+        title: 'Action réservée aux Super Admins',
+        description: INVOICE_DELETE_DENIED_MESSAGE,
+      });
+      throw new Error(INVOICE_DELETE_DENIED_MESSAGE);
+    }
+    const target = invoices.find((i) => i.id === invoiceId);
+    const plan = buildInvoiceDeletionPlan({
+      invoiceId,
+      invoiceItems,
+      payments,
+      notifications,
+      quotes,
+      invoices,
+    });
+    if (authMode === 'demo') {
+      persistDemoState((prev) => {
+        const next = applyInvoiceDeletionToState({
+          invoiceId,
+          invoices: prev.invoices,
+          invoiceItems: prev.invoiceItems,
+          payments: prev.payments,
+          notifications: prev.notifications,
+          quotes: prev.quotes,
+        });
+        return {
+          ...prev,
+          invoices: next.invoices,
+          invoiceItems: next.invoiceItems,
+          payments: next.payments,
+          notifications: next.notifications,
+          quotes: next.quotes,
+        };
+      });
+    } else {
+      await deleteInvoiceWithCascade(invoiceId, {
+        itemIds: plan.removedInvoiceItemIds,
+        paymentIds: plan.removedPaymentIds,
+        notificationIds: plan.removedNotificationIds,
+      });
+    }
+    if (target) {
+      await recordLog(
+        target.entityId,
+        'invoice_deleted',
+        'contact',
+        target.contactId,
+        `Facture ${target.invoiceNumber} supprimée par ${currentUser?.displayName ?? 'Super Admin'}.`
+      );
+    }
+    addToast({
+      type: 'info',
+      title: target ? `Facture ${target.invoiceNumber} supprimée` : 'Facture supprimée',
+    });
   };
 
   const approveInvoice = async (invoiceId: string) => {
@@ -2785,6 +2920,8 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       lines: items.map((i, idx) => ({
         id: `ii-conv-${Date.now()}-${idx}`,
         productId: i.productId,
+        lineType: i.lineType,
+        discountPercentage: i.discountPercentage,
         label: i.label,
         description: i.description,
         quantity: i.quantity,
@@ -3750,9 +3887,11 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         createQuote,
         updateQuote,
         updateQuoteStatus,
+        deleteQuote,
         convertQuoteToInvoice,
         createInvoice,
         updateInvoice,
+        deleteInvoice,
         approveInvoice,
         rejectInvoice,
         recordPayment,

@@ -2,10 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addManagedCatalogValue,
+  applyInvoiceDeletionToState,
+  applyQuoteDeletionToState,
   buildBalanceLinesFromDepositItems,
   buildCatalogOptions,
   buildDocumentLineFromProduct,
+  buildInvoiceDeletionPlan,
+  buildQuoteDeletionPlan,
   buildUnifiedClientHistory,
+  canDeleteInvoices,
+  canDeleteQuotes,
   computeDocumentTotals,
   computeFinanceKpis,
   computeInvoiceTotals,
@@ -21,6 +27,7 @@ import {
   findDuplicateCompanies,
   findDuplicateContacts,
   formatCatalogProductOptionLabel,
+  formatCompanyRecipientName,
   formatDocumentLineDisplayLabel,
   formatInlineAddress,
   formatSignedCurrency,
@@ -29,6 +36,7 @@ import {
   getDepositInvoicesForEntity,
   getDocumentAmountInWordsPrefix,
   getInvoiceTotalsDisplaySpec,
+  INDIVIDUAL_COMPANY_SELECT_VALUE,
   isDiscountLine,
   isDiscountProduct,
   getManagedCatalogList,
@@ -37,10 +45,13 @@ import {
   isSkuUnique,
   mergeCompanyRecords,
   mergeContactRecords,
+  normalizePersistedCompanyId,
   parseFormattedDescriptionLines,
   recalculateInvoiceWithPayments,
   removeManagedCatalogValue,
   renameManagedCatalogValue,
+  resolveClientSelectionOnCompanyChange,
+  resolveClientSelectionOnContactChange,
   resolveInvoiceStatus,
   resolveManagedCatalogOptions,
   resolveProductUnitPrice,
@@ -51,11 +62,14 @@ import type {
   Company,
   Contact,
   CrmEntity,
+  CrmNotification,
   Deal,
   Invoice,
+  InvoiceItem,
   Payment,
   Product,
   Quote,
+  QuoteItem,
   SequenceEnrollment,
   SequenceStep,
 } from '../types';
@@ -1309,5 +1323,415 @@ test('formatSignedDocumentAmount and formatSignedCurrency attach minus sign dire
   );
 });
 
+test('formatCompanyRecipientName appends legalStatus unless already present at end or Autre', () => {
+  assert.equal(
+    formatCompanyRecipientName({ legalName: 'CURLY AHO', legalStatus: 'SA' }),
+    'CURLY AHO SA'
+  );
+  assert.equal(
+    formatCompanyRecipientName({ legalName: 'Hôtel Particulier Bellecour SA', legalStatus: 'SA' }),
+    'Hôtel Particulier Bellecour SA'
+  );
+  assert.equal(
+    formatCompanyRecipientName({ legalName: 'Institut Horizon Formation SARL', legalStatus: 'sarl' }),
+    'Institut Horizon Formation SARL'
+  );
+  assert.equal(
+    formatCompanyRecipientName({ legalName: 'Studio Libre', legalStatus: 'Autre' }),
+    'Studio Libre'
+  );
+  assert.equal(
+    formatCompanyRecipientName({ legalName: 'Studio Sans Statut', legalStatus: '' }),
+    'Studio Sans Statut'
+  );
+  assert.equal(formatCompanyRecipientName(null), '');
+});
 
+test('Bidirectional contact/company client selection auto-fills cleanly without conflicting with Particuliers', () => {
+  const companies = [
+    { id: 'comp-a', primaryContactId: 'ct-a2' },
+    { id: 'comp-b', primaryContactId: '' },
+    { id: 'comp-empty', primaryContactId: '' },
+  ];
+  const contacts = [
+    { id: 'ct-a1', companyId: 'comp-a' },
+    { id: 'ct-a2', companyId: 'comp-a' },
+    { id: 'ct-b1', companyId: 'comp-b' },
+    { id: 'ct-part-1', companyId: '' },
+    { id: 'ct-part-2', companyId: '' },
+  ];
+
+  // Selecting company prefers primaryContactId, else falls back to first linked contact, else empty
+  assert.deepEqual(
+    resolveClientSelectionOnCompanyChange('comp-a', '', companies, contacts),
+    { companySelectValue: 'comp-a', contactId: 'ct-a2' }
+  );
+  // If user already picked another contact of the same company, keep that contact
+  assert.deepEqual(
+    resolveClientSelectionOnCompanyChange('comp-a', 'ct-a1', companies, contacts),
+    { companySelectValue: 'comp-a', contactId: 'ct-a1' }
+  );
+  // Fallback when primaryContactId is empty
+  assert.deepEqual(
+    resolveClientSelectionOnCompanyChange('comp-b', '', companies, contacts),
+    { companySelectValue: 'comp-b', contactId: 'ct-b1' }
+  );
+  // Company with no contacts clears any mismatched Particulier/other contact
+  assert.deepEqual(
+    resolveClientSelectionOnCompanyChange('comp-empty', 'ct-part-1', companies, contacts),
+    { companySelectValue: 'comp-empty', contactId: '' }
+  );
+
+  // Selecting Particulier preserves an already-selected Particulier contact, and clears B2B contacts
+  assert.deepEqual(
+    resolveClientSelectionOnCompanyChange(
+      INDIVIDUAL_COMPANY_SELECT_VALUE,
+      'ct-part-2',
+      companies,
+      contacts
+    ),
+    { companySelectValue: INDIVIDUAL_COMPANY_SELECT_VALUE, contactId: 'ct-part-2' }
+  );
+  assert.deepEqual(
+    resolveClientSelectionOnCompanyChange(
+      INDIVIDUAL_COMPANY_SELECT_VALUE,
+      'ct-a2',
+      companies,
+      contacts
+    ),
+    { companySelectValue: INDIVIDUAL_COMPANY_SELECT_VALUE, contactId: '' }
+  );
+  // Resetting company to empty clears contact
+  assert.deepEqual(
+    resolveClientSelectionOnCompanyChange('', 'ct-a2', companies, contacts),
+    { companySelectValue: '', contactId: '' }
+  );
+
+  // Selecting contact sets company or Particulier accordingly
+  assert.deepEqual(resolveClientSelectionOnContactChange('ct-b1', contacts), {
+    contactId: 'ct-b1',
+    companySelectValue: 'comp-b',
+  });
+  assert.deepEqual(resolveClientSelectionOnContactChange('ct-part-1', contacts), {
+    contactId: 'ct-part-1',
+    companySelectValue: INDIVIDUAL_COMPANY_SELECT_VALUE,
+  });
+  assert.deepEqual(resolveClientSelectionOnContactChange('', contacts), {
+    contactId: '',
+    companySelectValue: '',
+  });
+
+  // Persisted companyId normalizes __individual__ back to ''
+  assert.equal(normalizePersistedCompanyId(INDIVIDUAL_COMPANY_SELECT_VALUE), '');
+  assert.equal(normalizePersistedCompanyId(''), '');
+  assert.equal(normalizePersistedCompanyId('comp-a'), 'comp-a');
+});
+
+test('Only active super_admin users are authorized to delete quotes and invoices', () => {
+  assert.equal(canDeleteQuotes({ role: 'super_admin', active: true }), true);
+  assert.equal(canDeleteInvoices({ role: 'super_admin', active: true }), true);
+
+  // Inactive super admin is denied
+  assert.equal(canDeleteQuotes({ role: 'super_admin', active: false }), false);
+  assert.equal(canDeleteInvoices({ role: 'super_admin', active: false }), false);
+
+  // All non-super-admin roles are denied
+  for (const role of ['entity_admin', 'manager', 'sales', 'reader'] as const) {
+    assert.equal(canDeleteQuotes({ role, active: true }), false);
+    assert.equal(canDeleteInvoices({ role, active: true }), false);
+  }
+  assert.equal(canDeleteQuotes(null), false);
+  assert.equal(canDeleteInvoices(undefined), false);
+});
+
+test('Quote deletion removes quote and its items while unlinking converted invoices', () => {
+  const quotes: Quote[] = [
+    {
+      id: 'q-1',
+      entityId: 'arena-business-center',
+      contactId: 'ct-1',
+      companyId: 'comp-1',
+      quoteNumber: 'DEV-ABC-2026-0001',
+      status: 'Converti en facture',
+      issueDate: '2026-10-01',
+      validUntil: '2026-10-31',
+      currency: 'MGA',
+      subtotal: 500000,
+      vatAmount: 0,
+      total: 500000,
+      notes: '',
+      legalMentions: '',
+      createdByUid: 'u1',
+      convertedInvoiceId: 'inv-1',
+      createdAt: '2026-10-01T00:00:00Z',
+      updatedAt: '2026-10-01T00:00:00Z',
+    },
+    {
+      id: 'q-2',
+      entityId: 'arena-business-center',
+      contactId: 'ct-1',
+      companyId: 'comp-1',
+      quoteNumber: 'DEV-ABC-2026-0002',
+      status: 'Envoyé',
+      issueDate: '2026-10-02',
+      validUntil: '2026-11-01',
+      currency: 'MGA',
+      subtotal: 200000,
+      vatAmount: 0,
+      total: 200000,
+      notes: '',
+      legalMentions: '',
+      createdByUid: 'u1',
+      createdAt: '2026-10-02T00:00:00Z',
+      updatedAt: '2026-10-02T00:00:00Z',
+    },
+  ];
+  const quoteItems: QuoteItem[] = [
+    {
+      id: 'qi-1',
+      quoteId: 'q-1',
+      entityId: 'arena-business-center',
+      label: 'Prestation 1',
+      description: '',
+      quantity: 1,
+      unitPrice: 500000,
+      vatRate: 0,
+      lineTotal: 500000,
+      orderIndex: 0,
+    },
+    {
+      id: 'qi-2',
+      quoteId: 'q-2',
+      entityId: 'arena-business-center',
+      label: 'Prestation 2',
+      description: '',
+      quantity: 1,
+      unitPrice: 200000,
+      vatRate: 0,
+      lineTotal: 200000,
+      orderIndex: 0,
+    },
+  ];
+  const invoices: Invoice[] = [
+    {
+      id: 'inv-1',
+      entityId: 'arena-business-center',
+      contactId: 'ct-1',
+      companyId: 'comp-1',
+      quoteId: 'q-1',
+      invoiceNumber: 'FAC-ABC-2026-0001',
+      status: 'Émise',
+      issueDate: '2026-10-05',
+      dueDate: '2026-11-05',
+      currency: 'MGA',
+      subtotal: 500000,
+      vatAmount: 0,
+      total: 500000,
+      paidAmount: 0,
+      remainingAmount: 500000,
+      legalMentions: '',
+      notes: '',
+      createdByUid: 'u1',
+      createdAt: '2026-10-05T00:00:00Z',
+      updatedAt: '2026-10-05T00:00:00Z',
+    },
+  ];
+
+  const plan = buildQuoteDeletionPlan({ quoteId: 'q-1', quoteItems, invoices });
+  assert.deepEqual(plan.removedQuoteItemIds, ['qi-1']);
+  assert.deepEqual(plan.unlinkedInvoiceIds, ['inv-1']);
+
+  const next = applyQuoteDeletionToState({
+    quoteId: 'q-1',
+    quotes,
+    quoteItems,
+    invoices,
+    updatedAtIso: '2026-12-04T12:00:00Z',
+  });
+  assert.deepEqual(next.quotes.map((q) => q.id), ['q-2']);
+  assert.deepEqual(next.quoteItems.map((qi) => qi.id), ['qi-2']);
+  assert.equal(next.invoices.length, 1);
+  assert.equal(next.invoices[0].quoteId, undefined);
+  assert.equal('quoteId' in next.invoices[0], false);
+  assert.equal(next.invoices[0].updatedAt, '2026-12-04T12:00:00Z');
+});
+
+test('Invoice deletion cascades items, payments, notifications, and unlinks source quote and deposit consumers', () => {
+  const quotes: Quote[] = [
+    {
+      id: 'q-src',
+      entityId: 'arena-business-center',
+      contactId: 'ct-1',
+      companyId: 'comp-1',
+      quoteNumber: 'DEV-ABC-2026-0010',
+      status: 'Converti en facture',
+      issueDate: '2026-10-01',
+      validUntil: '2026-10-31',
+      currency: 'MGA',
+      subtotal: 1000000,
+      vatAmount: 0,
+      total: 1000000,
+      notes: '',
+      legalMentions: '',
+      createdByUid: 'u1',
+      convertedInvoiceId: 'inv-dep',
+      createdAt: '2026-10-01T00:00:00Z',
+      updatedAt: '2026-10-01T00:00:00Z',
+    },
+  ];
+  const invoices: Invoice[] = [
+    {
+      id: 'inv-dep',
+      entityId: 'arena-business-center',
+      contactId: 'ct-1',
+      companyId: 'comp-1',
+      quoteId: 'q-src',
+      invoiceNumber: 'FAC-ABC-2026-0010',
+      invoiceType: 'deposit',
+      depositPercentage: 30,
+      status: 'Payée',
+      issueDate: '2026-10-02',
+      dueDate: '2026-10-15',
+      currency: 'MGA',
+      subtotal: 1000000,
+      vatAmount: 0,
+      total: 300000,
+      paidAmount: 300000,
+      remainingAmount: 0,
+      legalMentions: '',
+      notes: '',
+      createdByUid: 'u1',
+      createdAt: '2026-10-02T00:00:00Z',
+      updatedAt: '2026-10-02T00:00:00Z',
+    },
+    {
+      id: 'inv-bal',
+      entityId: 'arena-business-center',
+      contactId: 'ct-1',
+      companyId: 'comp-1',
+      invoiceNumber: 'FAC-ABC-2026-0011',
+      invoiceType: 'balance',
+      depositPercentage: 30,
+      deductedDepositInvoiceId: 'inv-dep',
+      deductedDepositAmount: 300000,
+      status: 'Émise',
+      issueDate: '2026-10-20',
+      dueDate: '2026-11-20',
+      currency: 'MGA',
+      subtotal: 1000000,
+      vatAmount: 0,
+      total: 700000,
+      paidAmount: 0,
+      remainingAmount: 700000,
+      legalMentions: '',
+      notes: '',
+      createdByUid: 'u1',
+      createdAt: '2026-10-20T00:00:00Z',
+      updatedAt: '2026-10-20T00:00:00Z',
+    },
+  ];
+  const invoiceItems: InvoiceItem[] = [
+    {
+      id: 'ii-dep',
+      invoiceId: 'inv-dep',
+      entityId: 'arena-business-center',
+      label: 'Service A',
+      description: '',
+      quantity: 1,
+      unitPrice: 1000000,
+      vatRate: 0,
+      lineTotal: 1000000,
+      orderIndex: 0,
+    },
+    {
+      id: 'ii-bal',
+      invoiceId: 'inv-bal',
+      entityId: 'arena-business-center',
+      label: 'Service A',
+      description: '',
+      quantity: 1,
+      unitPrice: 1000000,
+      vatRate: 0,
+      lineTotal: 1000000,
+      orderIndex: 0,
+    },
+  ];
+  const payments: Payment[] = [
+    {
+      id: 'pay-dep',
+      invoiceId: 'inv-dep',
+      entityId: 'arena-business-center',
+      amount: 300000,
+      paymentDate: '2026-10-03',
+      paymentMethod: 'Virement',
+      reference: 'VIR-10',
+      recordedByUid: 'u1',
+      notes: '',
+      createdAt: '2026-10-03T00:00:00Z',
+    },
+  ];
+  const notifications: CrmNotification[] = [
+    {
+      id: 'notif-dep',
+      type: 'invoice_validation_requested',
+      entityId: 'arena-business-center',
+      invoiceId: 'inv-dep',
+      invoiceNumber: 'FAC-ABC-2026-0010',
+      title: 'Validation requise',
+      message: 'Message',
+      actorUid: 'u1',
+      actorName: 'User',
+      recipientRoles: ['super_admin'],
+      readByUids: [],
+      createdAt: '2026-10-02T00:00:00Z',
+    },
+    {
+      id: 'notif-other',
+      type: 'invoice_validated',
+      entityId: 'arena-business-center',
+      invoiceId: 'inv-bal',
+      invoiceNumber: 'FAC-ABC-2026-0011',
+      title: 'Validée',
+      message: 'Message',
+      actorUid: 'u1',
+      actorName: 'User',
+      recipientRoles: ['super_admin'],
+      readByUids: [],
+      createdAt: '2026-10-20T00:00:00Z',
+    },
+  ];
+
+  const plan = buildInvoiceDeletionPlan({
+    invoiceId: 'inv-dep',
+    invoiceItems,
+    payments,
+    notifications,
+    quotes,
+    invoices,
+  });
+  assert.deepEqual(plan.removedInvoiceItemIds, ['ii-dep']);
+  assert.deepEqual(plan.removedPaymentIds, ['pay-dep']);
+  assert.deepEqual(plan.removedNotificationIds, ['notif-dep']);
+  assert.deepEqual(plan.revertedQuoteUpdates, [{ quoteId: 'q-src', nextStatus: 'Accepté' }]);
+  assert.deepEqual(plan.unlinkedDepositConsumerInvoiceIds, ['inv-bal']);
+
+  const next = applyInvoiceDeletionToState({
+    invoiceId: 'inv-dep',
+    invoices,
+    invoiceItems,
+    payments,
+    notifications,
+    quotes,
+    updatedAtIso: '2026-12-04T12:05:00Z',
+  });
+  assert.deepEqual(next.invoices.map((i) => i.id), ['inv-bal']);
+  assert.equal('deductedDepositInvoiceId' in next.invoices[0], false);
+  assert.equal(next.invoices[0].deductedDepositAmount, 300000);
+  assert.deepEqual(next.invoiceItems.map((ii) => ii.id), ['ii-bal']);
+  assert.deepEqual(next.payments, []);
+  assert.deepEqual(next.notifications.map((n) => n.id), ['notif-other']);
+  assert.equal(next.quotes[0].status, 'Accepté');
+  assert.equal('convertedInvoiceId' in next.quotes[0], false);
+  assert.equal(next.quotes[0].updatedAt, '2026-12-04T12:05:00Z');
+});
 
