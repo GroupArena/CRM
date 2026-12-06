@@ -3,9 +3,11 @@ import {
   Check,
   Copy,
   CopyPlus,
+  Download,
   Edit2,
   FileSpreadsheet,
   FileText,
+  FolderInput,
   Landmark,
   Plus,
   Search,
@@ -15,8 +17,14 @@ import {
 import { useCrm } from '../context/CrmContext';
 import { useAuth } from '../hooks/useAuth';
 import {
+  DEFAULT_FORMALITY_ADMIN_FEES,
+  DEFAULT_FORMALITY_DOCUMENTS,
+  DEFAULT_FORMALITY_PACKS,
+} from '../services/seedData';
+import {
   FORMALITY_ACTIVITY_TYPES,
   FORMALITY_PROCEDURE_TYPES,
+  LEGAL_STATUS_OPTIONS,
   type FormalityActivityType,
   type FormalityAdminFee,
   type FormalityDocumentItem,
@@ -29,8 +37,10 @@ import {
   computeAdminFeeLineTotal,
   computeAdminFeeUnitAmount,
   computePackAdminFeesTotal,
+  exportFormalitiesToCsv,
   extractUniqueDocumentConditions,
   filterDocumentsForClientConditions,
+  findMatchingFormalityPack,
   formatPackSummaryForClient,
   parseFormalitiesCsv,
   type ParsedCsvPackBundle,
@@ -48,8 +58,6 @@ const CONDITION_SUGGESTIONS = [
   "Autre(s) société(s) au nom de l' (des) associé(s)",
 ];
 
-const LEGAL_FORM_SUGGESTIONS = ['EI', 'SARL/SARLU', 'SA', 'SAU', 'SAS', 'SASU', 'Association', 'ONG'];
-
 export function FormalitiesPage() {
   const {
     formalityPacks,
@@ -60,6 +68,7 @@ export function FormalitiesPage() {
     addToast,
     saveFormalityPack,
     duplicateFormalityPack,
+    copyItemsFromFormalityPack,
     deleteFormalityPack,
     saveFormalityAdminFee,
     deleteFormalityAdminFee,
@@ -72,6 +81,7 @@ export function FormalitiesPage() {
 
   const [procedureFilter, setProcedureFilter] = useState<'all' | FormalityProcedureType>('all');
   const [activityFilter, setActivityFilter] = useState<'all' | FormalityActivityType>('all');
+  const [legalFormFilter, setLegalFormFilter] = useState<string>('all');
   const [domiciliationFilter, setDomiciliationFilter] = useState<'all' | 'avec' | 'sans'>('all');
   const [localSearch, setLocalSearch] = useState('');
   const [selectedPackId, setSelectedPackId] = useState<string>('');
@@ -86,11 +96,19 @@ export function FormalitiesPage() {
   const [packTitleManual, setPackTitleManual] = useState(false);
   const [packProcedure, setPackProcedure] = useState<FormalityProcedureType>('Création');
   const [packActivity, setPackActivity] = useState<FormalityActivityType>('Non réglementée');
-  const [packLegalForm, setPackLegalForm] = useState('SARL/SARLU');
+  const [packLegalForm, setPackLegalForm] = useState<string>('SARL');
   const [packWithDom, setPackWithDom] = useState(true);
   const [packDefaultCapital, setPackDefaultCapital] = useState('1000000');
   const [packNotes, setPackNotes] = useState('');
+  const [packTemplateId, setPackTemplateId] = useState('');
   const [packSaving, setPackSaving] = useState(false);
+
+  // Pull items from another pack modal state
+  const [reuseModalOpen, setReuseModalOpen] = useState(false);
+  const [reuseSourcePackId, setReuseSourcePackId] = useState('');
+  const [reuseIncludeFees, setReuseIncludeFees] = useState(true);
+  const [reuseIncludeDocs, setReuseIncludeDocs] = useState(true);
+  const [reuseSaving, setReuseSaving] = useState(false);
 
   // Fee modal state
   const [feeModalOpen, setFeeModalOpen] = useState(false);
@@ -125,6 +143,7 @@ export function FormalitiesPage() {
   // CSV Import modal
   const [csvModalOpen, setCsvModalOpen] = useState(false);
   const [csvProcedureType, setCsvProcedureType] = useState<FormalityProcedureType>('Création');
+  const [csvImportMode, setCsvImportMode] = useState<'upsert' | 'append_new'>('upsert');
   const [csvRawText, setCsvRawText] = useState('');
   const [csvImporting, setCsvImporting] = useState(false);
 
@@ -137,12 +156,26 @@ export function FormalitiesPage() {
     return user.entityIds.includes('arena-business-center');
   }, [canWriteCrm, user]);
 
+  const legalStatusFilterOptions = useMemo(() => {
+    const base = new Set<string>(LEGAL_STATUS_OPTIONS);
+    formalityPacks.forEach((p) => {
+      if (p.legalForm.trim()) base.add(p.legalForm.trim());
+    });
+    return Array.from(base);
+  }, [formalityPacks]);
+
+  const missingDefaultPacksCount = useMemo(
+    () => DEFAULT_FORMALITY_PACKS.filter((dp) => !formalityPacks.some((p) => p.id === dp.id)).length,
+    [formalityPacks]
+  );
+
   const filteredPacks = useMemo(() => {
     const queryText = (localSearch || globalSearch).trim().toLowerCase();
     return [...formalityPacks]
       .filter((pack) => {
         if (procedureFilter !== 'all' && pack.procedureType !== procedureFilter) return false;
         if (activityFilter !== 'all' && pack.activityType !== activityFilter) return false;
+        if (legalFormFilter !== 'all' && pack.legalForm.trim() !== legalFormFilter) return false;
         if (domiciliationFilter === 'avec' && !pack.withDomiciliation) return false;
         if (domiciliationFilter === 'sans' && pack.withDomiciliation) return false;
         if (queryText) {
@@ -181,6 +214,7 @@ export function FormalitiesPage() {
     formalityDocuments,
     procedureFilter,
     activityFilter,
+    legalFormFilter,
     domiciliationFilter,
     localSearch,
     globalSearch,
@@ -299,7 +333,7 @@ export function FormalitiesPage() {
   const openCreatePackModal = () => {
     const initialProc: FormalityProcedureType = 'Création';
     const initialAct: FormalityActivityType = 'Non réglementée';
-    const initialForm = 'SARL/SARLU';
+    const initialForm = 'SARL';
     const initialDom = true;
     setEditingPack(null);
     setPackProcedure(initialProc);
@@ -308,6 +342,7 @@ export function FormalitiesPage() {
     setPackWithDom(initialDom);
     setPackDefaultCapital('1000000');
     setPackNotes('');
+    setPackTemplateId('');
     setPackTitleManual(false);
     setPackTitle(
       buildDefaultPackTitle({
@@ -328,6 +363,7 @@ export function FormalitiesPage() {
     setPackWithDom(pack.withDomiciliation);
     setPackDefaultCapital(String(pack.defaultCapital || 1000000));
     setPackNotes(pack.notes || '');
+    setPackTemplateId('');
     setPackTitle(pack.title);
     setPackTitleManual(true);
     setPackModalOpen(true);
@@ -366,7 +402,7 @@ export function FormalitiesPage() {
         createdAt: editingPack?.createdAt ?? now,
         updatedAt: now,
       };
-      await saveFormalityPack(payload, !editingPack);
+      await saveFormalityPack(payload, !editingPack, !editingPack ? packTemplateId || undefined : undefined);
       setPackModalOpen(false);
       setSelectedPackId(payload.id);
       setSimulatedCapital(payload.defaultCapital || 1000000);
@@ -379,6 +415,69 @@ export function FormalitiesPage() {
     } finally {
       setPackSaving(false);
     }
+  };
+
+  const openReuseItemsModal = () => {
+    if (!activePack) return;
+    const otherPacks = formalityPacks.filter((p) => p.id !== activePack.id);
+    setReuseSourcePackId(otherPacks[0]?.id ?? '');
+    setReuseIncludeFees(true);
+    setReuseIncludeDocs(true);
+    setReuseModalOpen(true);
+  };
+
+  const handleConfirmReuseItems = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activePack || !reuseSourcePackId || (!reuseIncludeFees && !reuseIncludeDocs)) return;
+    setReuseSaving(true);
+    try {
+      await copyItemsFromFormalityPack({
+        sourcePackId: reuseSourcePackId,
+        targetPackId: activePack.id,
+        includeFees: reuseIncludeFees,
+        includeDocuments: reuseIncludeDocs,
+      });
+      setReuseModalOpen(false);
+    } catch (err) {
+      addToast({
+        type: 'error',
+        title: 'Reprise impossible',
+        description: err instanceof Error ? err.message : 'Vérifiez vos accès.',
+      });
+    } finally {
+      setReuseSaving(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    const packsToExport =
+      formalityPacks.length > 0
+        ? formalityPacks
+        : DEFAULT_FORMALITY_PACKS;
+    const feesToExport =
+      formalityPacks.length > 0
+        ? formalityAdminFees
+        : DEFAULT_FORMALITY_ADMIN_FEES;
+    const docsToExport =
+      formalityPacks.length > 0
+        ? formalityDocuments
+        : DEFAULT_FORMALITY_DOCUMENTS;
+
+    const csvContent = '\uFEFF' + exportFormalitiesToCsv(packsToExport, feesToExport, docsToExport);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `arena-formalites-base-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    addToast({
+      type: 'success',
+      title: 'Base CSV téléchargée',
+      description: `${packsToExport.length} dossier(s) exporté(s) (modifiables sur Excel puis réimportables).`,
+    });
   };
 
   // --- Fee Form Handlers ---
@@ -559,8 +658,12 @@ export function FormalitiesPage() {
     if (parsedCsvPreview.length === 0) return;
     setCsvImporting(true);
     try {
-      await importFormalitiesBundles(parsedCsvPreview);
-      setSelectedPackId(parsedCsvPreview[0].pack.id);
+      await importFormalitiesBundles(parsedCsvPreview, csvImportMode);
+      const matchedFirst =
+        csvImportMode === 'upsert'
+          ? findMatchingFormalityPack(parsedCsvPreview[0].pack, formalityPacks)
+          : undefined;
+      setSelectedPackId(matchedFirst?.id ?? parsedCsvPreview[0].pack.id);
       setCsvModalOpen(false);
       setCsvRawText('');
     } catch (err) {
@@ -587,31 +690,42 @@ export function FormalitiesPage() {
           </p>
         </div>
 
-        {canEditFormalities && (
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setCsvModalOpen(true)}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-[#19283E] hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Upload className="h-4 w-4 text-slate-500" />
-              Importer CSV Excel
-            </button>
-            <button
-              type="button"
-              onClick={openCreatePackModal}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#19283E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#121D2E] transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="h-4 w-4 text-[#C9A125]" />
-              Nouveau dossier formalité
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-[#19283E] hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Download className="h-4 w-4 text-slate-500" />
+            Exporter CSV
+          </button>
+
+          {canEditFormalities && (
+            <>
+              <button
+                type="button"
+                onClick={() => setCsvModalOpen(true)}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-[#19283E] hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Upload className="h-4 w-4 text-slate-500" />
+                Importer CSV Excel
+              </button>
+              <button
+                type="button"
+                onClick={openCreatePackModal}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#19283E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#121D2E] transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-4 w-4 text-[#C9A125]" />
+                Nouveau dossier formalité
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Filter Bar */}
       <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <div className="relative">
             <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -634,6 +748,20 @@ export function FormalitiesPage() {
             {FORMALITY_PROCEDURE_TYPES.map((pt) => (
               <option key={pt} value={pt}>
                 {pt}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={legalFormFilter}
+            onChange={(e) => setLegalFormFilter(e.target.value)}
+            aria-label="Filtrer par statut juridique"
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-[#19283E] focus:outline-none"
+          >
+            <option value="all">Tous statuts juridiques</option>
+            {legalStatusFilterOptions.map((lf) => (
+              <option key={lf} value={lf}>
+                {lf}
               </option>
             ))}
           </select>
@@ -723,14 +851,14 @@ export function FormalitiesPage() {
               <h2 className="text-sm font-semibold text-[#19283E]">
                 Dossiers disponibles ({filteredPacks.length})
               </h2>
-              {canEditFormalities && formalityPacks.length < 4 && (
+              {canEditFormalities && missingDefaultPacksCount > 0 && (
                 <button
                   type="button"
                   disabled={seedingDefaults}
                   onClick={handleSeedDefaults}
                   className="text-xs font-medium text-[#19283E] hover:text-[#C9A125] transition-colors whitespace-nowrap"
                 >
-                  + Compléter base CSV
+                  + Compléter base CSV ({missingDefaultPacksCount})
                 </button>
               )}
             </div>
@@ -845,6 +973,16 @@ export function FormalitiesPage() {
                           <CopyPlus className="h-3.5 w-3.5" />
                           Dupliquer
                         </button>
+                        {formalityPacks.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={openReuseItemsModal}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <FolderInput className="h-3.5 w-3.5" />
+                            Reprendre d’un dossier
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() =>
@@ -1192,23 +1330,25 @@ export function FormalitiesPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="pack-legal-form" className="block text-xs font-medium text-slate-700 mb-1">
                 Statut juridique
               </label>
-              <input
-                type="text"
-                required
-                list="legal-form-suggestions"
+              <select
+                id="pack-legal-form"
                 value={packLegalForm}
                 onChange={(e) => setPackLegalForm(e.target.value)}
-                placeholder="Ex : SARL/SARLU, EI, SA..."
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#19283E] focus:outline-none"
-              />
-              <datalist id="legal-form-suggestions">
-                {LEGAL_FORM_SUGGESTIONS.map((lf) => (
-                  <option key={lf} value={lf} />
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#19283E] focus:outline-none"
+              >
+                {packLegalForm &&
+                  !LEGAL_STATUS_OPTIONS.includes(
+                    packLegalForm as (typeof LEGAL_STATUS_OPTIONS)[number]
+                  ) && <option value={packLegalForm}>{packLegalForm}</option>}
+                {LEGAL_STATUS_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
                 ))}
-              </datalist>
+              </select>
             </div>
 
             <div>
@@ -1255,6 +1395,27 @@ export function FormalitiesPage() {
             />
           </div>
 
+          {!editingPack && formalityPacks.length > 0 && (
+            <div>
+              <label htmlFor="pack-template-select" className="block text-xs font-medium text-slate-700 mb-1">
+                Reprendre frais & documents depuis un dossier existant (optionnel)
+              </label>
+              <select
+                id="pack-template-select"
+                value={packTemplateId}
+                onChange={(e) => setPackTemplateId(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#19283E] focus:outline-none"
+              >
+                <option value="">Aucun — démarrer un dossier vierge</option>
+                {formalityPacks.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
               Capital social de référence par défaut (Ar)
@@ -1296,6 +1457,75 @@ export function FormalitiesPage() {
               className="rounded-lg bg-[#19283E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#121D2E] disabled:opacity-60"
             >
               {packSaving ? 'Enregistrement...' : editingPack ? 'Enregistrer' : 'Créer le dossier'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Reuse Fees / Docs into Active Pack */}
+      <Modal
+        open={reuseModalOpen}
+        onClose={() => setReuseModalOpen(false)}
+        title="Reprendre des éléments d’un autre dossier"
+        subtitle={activePack ? `Ajouter directement dans : ${activePack.title}` : undefined}
+        maxWidthClass="max-w-lg"
+      >
+        <form onSubmit={handleConfirmReuseItems} className="space-y-4">
+          <div>
+            <label htmlFor="reuse-source-pack" className="block text-xs font-medium text-slate-700 mb-1">
+              Dossier source à récupérer
+            </label>
+            <select
+              id="reuse-source-pack"
+              value={reuseSourcePackId}
+              onChange={(e) => setReuseSourcePackId(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#19283E] focus:outline-none"
+            >
+              {formalityPacks
+                .filter((p) => p.id !== activePack?.id)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+            <label className="flex items-center gap-2.5 text-sm text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={reuseIncludeFees}
+                onChange={(e) => setReuseIncludeFees(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-[#19283E] focus:ring-[#19283E]"
+              />
+              <span>Reprendre les frais administratifs</span>
+            </label>
+            <label className="flex items-center gap-2.5 text-sm text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={reuseIncludeDocs}
+                onChange={(e) => setReuseIncludeDocs(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-[#19283E] focus:ring-[#19283E]"
+              />
+              <span>Reprendre la liste des documents à fournir</span>
+            </label>
+          </div>
+
+          <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setReuseModalOpen(false)}
+              className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Annuler
+            </button>
+            <button
+              type="submit"
+              disabled={reuseSaving || !reuseSourcePackId || (!reuseIncludeFees && !reuseIncludeDocs)}
+              className="rounded-lg bg-[#19283E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#121D2E] disabled:opacity-60"
+            >
+              {reuseSaving ? 'Ajout en cours...' : 'Ajouter au dossier'}
             </button>
           </div>
         </form>
@@ -1607,6 +1837,30 @@ export function FormalitiesPage() {
             />
           </div>
 
+          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+            <p className="text-xs font-medium text-slate-700">Comportement si un dossier existe déjà</p>
+            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="radio"
+                name="csv-import-mode"
+                checked={csvImportMode === 'upsert'}
+                onChange={() => setCsvImportMode('upsert')}
+                className="text-[#19283E] focus:ring-[#19283E]"
+              />
+              <span>Mettre à jour les dossiers correspondants et ajouter les nouveaux (recommandé)</span>
+            </label>
+            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="radio"
+                name="csv-import-mode"
+                checked={csvImportMode === 'append_new'}
+                onChange={() => setCsvImportMode('append_new')}
+                className="text-[#19283E] focus:ring-[#19283E]"
+              />
+              <span>Toujours créer de nouveaux dossiers séparés</span>
+            </label>
+          </div>
+
           {parsedCsvPreview.length > 0 && (
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2">
               <p className="text-xs font-semibold text-[#19283E] flex items-center gap-1.5">
@@ -1614,21 +1868,31 @@ export function FormalitiesPage() {
                 Aperçu détecté : {parsedCsvPreview.length} dossier(s)
               </p>
               <div className="space-y-1">
-                {parsedCsvPreview.map((b) => (
-                  <div
-                    key={b.pack.id}
-                    className="flex items-center justify-between text-xs text-slate-700"
-                  >
-                    <span>{b.pack.title}</span>
-                    <span className="tabular-nums text-slate-500">
-                      {b.fees.length} frais · {b.documents.length} doc(s) ·{' '}
-                      {formatCurrency(
-                        computePackAdminFeesTotal(b.fees, b.pack.defaultCapital),
-                        'MGA'
-                      )}
-                    </span>
-                  </div>
-                ))}
+                {parsedCsvPreview.map((b) => {
+                  const willUpdate =
+                    csvImportMode === 'upsert' &&
+                    Boolean(findMatchingFormalityPack(b.pack, formalityPacks));
+                  return (
+                    <div
+                      key={b.pack.id}
+                      className="flex items-center justify-between gap-2 text-xs text-slate-700"
+                    >
+                      <span className="truncate">
+                        {b.pack.title}{' '}
+                        <span className="text-slate-500">
+                          ({willUpdate ? 'mise à jour' : 'nouveau'})
+                        </span>
+                      </span>
+                      <span className="tabular-nums text-slate-500 whitespace-nowrap shrink-0">
+                        {b.fees.length} frais · {b.documents.length} doc(s) ·{' '}
+                        {formatCurrency(
+                          computePackAdminFeesTotal(b.fees, b.pack.defaultCapital),
+                          'MGA'
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

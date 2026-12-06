@@ -127,6 +127,7 @@ import {
   saveContactDoc,
   saveDealDoc,
   saveEntityDoc,
+  appendFormalityItemsBatch,
   saveFormalityAdminFeeDoc,
   saveFormalityBundlesBatch,
   saveFormalityDocumentDoc,
@@ -150,8 +151,13 @@ import {
   seedFirestoreDatabase,
   subscribeToCollection,
   updateUserDoc,
+  upsertFormalityBundlesBatch,
 } from '../services/firestoreService';
-import type { ParsedCsvPackBundle } from '../utils/formalitiesLogic';
+import {
+  buildClonedItemsForPack,
+  findMatchingFormalityPack,
+  type ParsedCsvPackBundle,
+} from '../utils/formalitiesLogic';
 import {
   canCreateProductRecord,
   canDeleteProductRecord,
@@ -430,20 +436,29 @@ interface CrmContextValue {
   formalityPacks: FormalityPack[];
   formalityAdminFees: FormalityAdminFee[];
   formalityDocuments: FormalityDocumentItem[];
-  saveFormalityPack: (pack: FormalityPack, isNew: boolean) => Promise<void>;
+  saveFormalityPack: (pack: FormalityPack, isNew: boolean, templatePackId?: string) => Promise<void>;
   duplicateFormalityPack: (
     sourcePackId: string,
     overrides?: Partial<
       Pick<FormalityPack, 'title' | 'procedureType' | 'activityType' | 'legalForm' | 'withDomiciliation'>
     >
   ) => Promise<FormalityPack | null>;
+  copyItemsFromFormalityPack: (params: {
+    sourcePackId: string;
+    targetPackId: string;
+    includeFees: boolean;
+    includeDocuments: boolean;
+  }) => Promise<{ feesAdded: number; docsAdded: number }>;
   deleteFormalityPack: (packId: string) => Promise<void>;
   saveFormalityAdminFee: (fee: FormalityAdminFee, isNew: boolean) => Promise<void>;
   deleteFormalityAdminFee: (feeId: string) => Promise<void>;
   saveFormalityDocument: (docItem: FormalityDocumentItem, isNew: boolean) => Promise<void>;
   deleteFormalityDocument: (docId: string) => Promise<void>;
   seedDefaultFormalities: () => Promise<number>;
-  importFormalitiesBundles: (bundles: ParsedCsvPackBundle[]) => Promise<number>;
+  importFormalitiesBundles: (
+    bundles: ParsedCsvPackBundle[],
+    mode?: 'upsert' | 'append_new'
+  ) => Promise<{ added: number; updated: number }>;
 }
 
 const CrmContext = createContext<CrmContextValue | null>(null);
@@ -3866,7 +3881,11 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const saveFormalityPack = async (pack: FormalityPack, isNew: boolean) => {
+  const saveFormalityPack = async (
+    pack: FormalityPack,
+    isNew: boolean,
+    templatePackId?: string
+  ) => {
     assertCanWriteFormalities(pack.entityId);
     const now = new Date().toISOString();
     const payload: FormalityPack = {
@@ -3878,20 +3897,48 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       createdAt: isNew ? now : pack.createdAt || now,
       updatedAt: now,
     };
+
+    const templateSource =
+      isNew && templatePackId
+        ? formalityPacks.find((p) => p.id === templatePackId)
+        : undefined;
+    const cloned = templateSource
+      ? buildClonedItemsForPack({
+          sourceFees: formalityAdminFees.filter((f) => f.packId === templateSource.id),
+          sourceDocuments: formalityDocuments.filter((d) => d.packId === templateSource.id),
+          targetPackId: payload.id,
+          targetEntityId: payload.entityId,
+          nowIso: now,
+        })
+      : { fees: [], documents: [] };
+
     if (authMode === 'demo') {
       persistDemoState((prev) => ({
         ...prev,
         formalityPacks: isNew
           ? [...prev.formalityPacks, payload]
           : prev.formalityPacks.map((p) => (p.id === payload.id ? payload : p)),
+        ...(cloned.fees.length > 0
+          ? { formalityAdminFees: [...prev.formalityAdminFees, ...cloned.fees] }
+          : {}),
+        ...(cloned.documents.length > 0
+          ? { formalityDocuments: [...prev.formalityDocuments, ...cloned.documents] }
+          : {}),
       }));
+    } else if (isNew && templateSource) {
+      await saveFormalityBundlesBatch(
+        [{ pack: payload, fees: cloned.fees, documents: cloned.documents }],
+        false
+      );
     } else {
       await saveFormalityPackDoc(payload, isNew);
     }
     addToast({
       type: 'success',
       title: isNew ? 'Dossier formalité créé' : 'Dossier formalité mis à jour',
-      description: payload.title,
+      description: templateSource
+        ? `${payload.title} (${cloned.fees.length} frais, ${cloned.documents.length} doc(s) repris)`
+        : payload.title,
     });
   };
 
@@ -3955,6 +4002,54 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       description: newPack.title,
     });
     return newPack;
+  };
+
+  const copyItemsFromFormalityPack = async (params: {
+    sourcePackId: string;
+    targetPackId: string;
+    includeFees: boolean;
+    includeDocuments: boolean;
+  }): Promise<{ feesAdded: number; docsAdded: number }> => {
+    const targetPack = formalityPacks.find((p) => p.id === params.targetPackId);
+    if (!targetPack) return { feesAdded: 0, docsAdded: 0 };
+    assertCanWriteFormalities(targetPack.entityId);
+
+    const existingFeeCount = formalityAdminFees.filter(
+      (f) => f.packId === params.targetPackId
+    ).length;
+    const existingDocCount = formalityDocuments.filter(
+      (d) => d.packId === params.targetPackId
+    ).length;
+
+    const cloned = buildClonedItemsForPack({
+      sourceFees: params.includeFees
+        ? formalityAdminFees.filter((f) => f.packId === params.sourcePackId)
+        : [],
+      sourceDocuments: params.includeDocuments
+        ? formalityDocuments.filter((d) => d.packId === params.sourcePackId)
+        : [],
+      targetPackId: targetPack.id,
+      targetEntityId: targetPack.entityId,
+      startingFeeOrder: existingFeeCount,
+      startingDocOrder: existingDocCount,
+    });
+
+    if (authMode === 'demo') {
+      persistDemoState((prev) => ({
+        ...prev,
+        formalityAdminFees: [...prev.formalityAdminFees, ...cloned.fees],
+        formalityDocuments: [...prev.formalityDocuments, ...cloned.documents],
+      }));
+    } else {
+      await appendFormalityItemsBatch(cloned.fees, cloned.documents);
+    }
+
+    addToast({
+      type: 'success',
+      title: 'Éléments repris dans le dossier',
+      description: `${cloned.fees.length} frais et ${cloned.documents.length} document(s) ajoutés à « ${targetPack.title} ».`,
+    });
+    return { feesAdded: cloned.fees.length, docsAdded: cloned.documents.length };
   };
 
   const deleteFormalityPack = async (packId: string) => {
@@ -4106,33 +4201,84 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     return added;
   };
 
-  const importFormalitiesBundles = async (bundles: ParsedCsvPackBundle[]): Promise<number> => {
-    if (bundles.length === 0) return 0;
+  const importFormalitiesBundles = async (
+    bundles: ParsedCsvPackBundle[],
+    mode: 'upsert' | 'append_new' = 'upsert'
+  ): Promise<{ added: number; updated: number }> => {
+    if (bundles.length === 0) return { added: 0, updated: 0 };
     assertCanWriteFormalities(bundles[0].pack.entityId);
+
     if (authMode === 'demo') {
-      const newPacks = bundles.map((b) => b.pack);
-      const newFees = bundles.flatMap((b) => b.fees);
-      const newDocs = bundles.flatMap((b) => b.documents);
-      persistDemoState((prev) => ({
-        ...prev,
-        formalityPacks: [...prev.formalityPacks, ...newPacks],
-        formalityAdminFees: [...prev.formalityAdminFees, ...newFees],
-        formalityDocuments: [...prev.formalityDocuments, ...newDocs],
-      }));
+      let added = 0;
+      let updated = 0;
+      persistDemoState((prev) => {
+        let nextPacks = [...prev.formalityPacks];
+        let nextFees = [...prev.formalityAdminFees];
+        let nextDocs = [...prev.formalityDocuments];
+
+        for (const bundle of bundles) {
+          const matched =
+            mode === 'upsert'
+              ? findMatchingFormalityPack(bundle.pack, nextPacks)
+              : undefined;
+          if (!matched) {
+            added += 1;
+            nextPacks.push(bundle.pack);
+            nextFees.push(...bundle.fees);
+            nextDocs.push(...bundle.documents);
+          } else {
+            updated += 1;
+            const now = new Date().toISOString();
+            nextPacks = nextPacks.map((p) =>
+              p.id === matched.id
+                ? {
+                    ...bundle.pack,
+                    id: matched.id,
+                    entityId: matched.entityId,
+                    createdAt: matched.createdAt,
+                    updatedAt: now,
+                  }
+                : p
+            );
+            nextFees = nextFees.filter((f) => f.packId !== matched.id);
+            nextDocs = nextDocs.filter((d) => d.packId !== matched.id);
+            const cloned = buildClonedItemsForPack({
+              sourceFees: bundle.fees,
+              sourceDocuments: bundle.documents,
+              targetPackId: matched.id,
+              targetEntityId: matched.entityId,
+              nowIso: now,
+            });
+            nextFees.push(...cloned.fees);
+            nextDocs.push(...cloned.documents);
+          }
+        }
+
+        return {
+          ...prev,
+          formalityPacks: nextPacks,
+          formalityAdminFees: nextFees,
+          formalityDocuments: nextDocs,
+        };
+      });
       addToast({
         type: 'success',
         title: 'Import CSV terminé',
-        description: `${newPacks.length} modèle(s) ajouté(s).`,
+        description: `${added} dossier(s) ajouté(s), ${updated} mis à jour.`,
       });
-      return newPacks.length;
+      return { added, updated };
     }
-    const count = await saveFormalityBundlesBatch(bundles, false);
+
+    const result =
+      mode === 'upsert'
+        ? await upsertFormalityBundlesBatch(bundles, formalityPacks)
+        : { added: await saveFormalityBundlesBatch(bundles, false), updated: 0 };
     addToast({
       type: 'success',
       title: 'Import CSV enregistré sur Firestore',
-      description: `${count} modèle(s) ajouté(s).`,
+      description: `${result.added} dossier(s) ajouté(s)${result.updated > 0 ? `, ${result.updated} mis à jour` : ''}.`,
     });
-    return count;
+    return result;
   };
 
   return (
@@ -4279,6 +4425,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         formalityDocuments,
         saveFormalityPack,
         duplicateFormalityPack,
+        copyItemsFromFormalityPack,
         deleteFormalityPack,
         saveFormalityAdminFee,
         deleteFormalityAdminFee,

@@ -77,7 +77,10 @@ import {
   DEFAULT_TAGS,
 } from './seedData';
 import { formatDocumentNumber } from '../utils/billingLogic';
-import type { ParsedCsvPackBundle } from '../utils/formalitiesLogic';
+import {
+  findMatchingFormalityPack,
+  type ParsedCsvPackBundle,
+} from '../utils/formalitiesLogic';
 import {
   normalizeProductForWrite,
   resolveAuthorizedUserProfile,
@@ -1358,7 +1361,6 @@ export async function saveFormalityBundlesBatch(
     const existingPackIds = skipExistingPacks
       ? await getExistingDocIds('formalityPacks')
       : new Set<string>();
-    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
     let addedPackCount = 0;
 
     for (const bundle of bundles) {
@@ -1366,6 +1368,7 @@ export async function saveFormalityBundlesBatch(
         continue;
       }
       addedPackCount += 1;
+      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
       const cleanPack = sanitizeFormalityPackPayload(bundle.pack);
       const { createdAt: _c, updatedAt: _u, ...packRest } = cleanPack;
       ops.push((batch) =>
@@ -1415,10 +1418,160 @@ export async function saveFormalityBundlesBatch(
           })
         );
       }
+
+      await commitBatchOps(ops);
+    }
+
+    return addedPackCount;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'formalityPacks');
+  }
+}
+
+export async function appendFormalityItemsBatch(
+  fees: FormalityAdminFee[],
+  documents: FormalityDocumentItem[]
+): Promise<void> {
+  if (!db) throw new Error('Firestore non initialisé.');
+  if (fees.length === 0 && documents.length === 0) return;
+  const firestoreDb = db;
+  try {
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+    for (const fee of fees) {
+      const isPct = fee.calculationMode === 'capital_percentage';
+      const feePayload: Record<string, unknown> = {
+        id: fee.id,
+        packId: fee.packId,
+        entityId: (fee.entityId || 'arena-business-center').trim(),
+        label: fee.label.trim().slice(0, 300),
+        quantity: Math.max(1, Number(fee.quantity) || 1),
+        calculationMode: isPct ? 'capital_percentage' : 'fixed',
+        unitRate: Math.max(0, Number(fee.unitRate) || 0),
+        amount: Math.max(0, Number(fee.amount) || 0),
+        conditions: (fee.conditions ?? '').trim().slice(0, 300),
+        orderIndex: Math.max(0, Number(fee.orderIndex) || 0),
+        updatedAt: serverTimestamp(),
+      };
+      if (isPct) {
+        feePayload.ratePercentage = Math.max(0, Math.min(100, Number(fee.ratePercentage) || 0));
+        feePayload.minimumAmount = Math.max(0, Number(fee.minimumAmount) || 0);
+      }
+      ops.push((batch) => batch.set(doc(firestoreDb, 'formalityAdminFees', fee.id), feePayload));
+    }
+
+    for (const docItem of documents) {
+      ops.push((batch) =>
+        batch.set(doc(firestoreDb, 'formalityDocuments', docItem.id), {
+          id: docItem.id,
+          packId: docItem.packId,
+          entityId: (docItem.entityId || 'arena-business-center').trim(),
+          label: docItem.label.trim().slice(0, 300),
+          quantity: Math.max(1, Number(docItem.quantity) || 1),
+          observations: (docItem.observations ?? '').trim().slice(0, 500),
+          conditions: (docItem.conditions ?? '').trim().slice(0, 300),
+          orderIndex: Math.max(0, Number(docItem.orderIndex) || 0),
+          updatedAt: serverTimestamp(),
+        })
+      );
     }
 
     await commitBatchOps(ops);
-    return addedPackCount;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'formalityAdminFees');
+  }
+}
+
+export async function upsertFormalityBundlesBatch(
+  bundles: ParsedCsvPackBundle[],
+  existingPacks: FormalityPack[]
+): Promise<{ added: number; updated: number }> {
+  if (!db) throw new Error('Firestore non initialisé.');
+  const firestoreDb = db;
+  let added = 0;
+  let updated = 0;
+  const workingExisting = [...existingPacks];
+
+  try {
+    for (const bundle of bundles) {
+      const matched = findMatchingFormalityPack(bundle.pack, workingExisting);
+      if (!matched) {
+        added += 1;
+        await saveFormalityBundlesBatch([bundle], false);
+        workingExisting.push(bundle.pack);
+        continue;
+      }
+
+      updated += 1;
+      const targetPackId = matched.id;
+      const cleanPack = sanitizeFormalityPackPayload({ ...bundle.pack, id: targetPackId });
+      const { id: _id, entityId: _eid, createdAt: _c, updatedAt: _u, ...updatableFields } = cleanPack;
+
+      const [oldFeesSnap, oldDocsSnap] = await Promise.all([
+        getDocs(query(collection(firestoreDb, 'formalityAdminFees'), where('packId', '==', targetPackId))),
+        getDocs(query(collection(firestoreDb, 'formalityDocuments'), where('packId', '==', targetPackId))),
+      ]);
+
+      const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+      oldFeesSnap.docs.forEach((d) =>
+        ops.push((batch) => batch.delete(doc(firestoreDb, 'formalityAdminFees', d.id)))
+      );
+      oldDocsSnap.docs.forEach((d) =>
+        ops.push((batch) => batch.delete(doc(firestoreDb, 'formalityDocuments', d.id)))
+      );
+
+      ops.push((batch) =>
+        batch.update(doc(firestoreDb, 'formalityPacks', targetPackId), {
+          ...updatableFields,
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      const uniqueTag = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      bundle.fees.forEach((fee, idx) => {
+        const feeId = `form-fee-${uniqueTag}-${idx + 1}`;
+        const isPct = fee.calculationMode === 'capital_percentage';
+        const feePayload: Record<string, unknown> = {
+          id: feeId,
+          packId: targetPackId,
+          entityId: matched.entityId,
+          label: fee.label.trim().slice(0, 300),
+          quantity: Math.max(1, Number(fee.quantity) || 1),
+          calculationMode: isPct ? 'capital_percentage' : 'fixed',
+          unitRate: Math.max(0, Number(fee.unitRate) || 0),
+          amount: Math.max(0, Number(fee.amount) || 0),
+          conditions: (fee.conditions ?? '').trim().slice(0, 300),
+          orderIndex: idx,
+          updatedAt: serverTimestamp(),
+        };
+        if (isPct) {
+          feePayload.ratePercentage = Math.max(0, Math.min(100, Number(fee.ratePercentage) || 0));
+          feePayload.minimumAmount = Math.max(0, Number(fee.minimumAmount) || 0);
+        }
+        ops.push((batch) => batch.set(doc(firestoreDb, 'formalityAdminFees', feeId), feePayload));
+      });
+
+      bundle.documents.forEach((docItem, idx) => {
+        const docId = `form-doc-${uniqueTag}-${idx + 1}`;
+        ops.push((batch) =>
+          batch.set(doc(firestoreDb, 'formalityDocuments', docId), {
+            id: docId,
+            packId: targetPackId,
+            entityId: matched.entityId,
+            label: docItem.label.trim().slice(0, 300),
+            quantity: Math.max(1, Number(docItem.quantity) || 1),
+            observations: (docItem.observations ?? '').trim().slice(0, 500),
+            conditions: (docItem.conditions ?? '').trim().slice(0, 300),
+            orderIndex: idx,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      });
+
+      await commitBatchOps(ops);
+    }
+
+    return { added, updated };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'formalityPacks');
   }

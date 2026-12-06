@@ -244,27 +244,32 @@ export function parseFormalitiesCsv(
   let currentFees: FormalityAdminFee[] = [];
   let currentDocs: FormalityDocumentItem[] = [];
   let section: 'none' | 'fees' | 'docs' = 'none';
+  let hasExplicitTitle = false;
 
   const flushPack = () => {
     if (!currentPack) return;
-    // Detect inconsistent header when a pack contains lease/landlord docs without domiciliation fee
-    const hasDomiciliationDoc = currentDocs.some((d) =>
-      d.label.toLowerCase().includes('contrat de domiciliation')
-    );
-    const hasLeaseLandlordDoc = currentDocs.some(
-      (d) =>
-        d.label.toLowerCase().includes('contrat de bail signé') ||
-        d.conditions.toLowerCase() === 'locataire'
-    );
-    if (currentPack.withDomiciliation && !hasDomiciliationDoc && hasLeaseLandlordDoc) {
-      currentPack.withDomiciliation = false;
+    // Detect inconsistent header when a Création pack contains lease/landlord docs without domiciliation fee
+    if (currentPack.procedureType === 'Création') {
+      const hasDomiciliationDoc = currentDocs.some((d) =>
+        d.label.toLowerCase().includes('contrat de domiciliation')
+      );
+      const hasLeaseLandlordDoc = currentDocs.some(
+        (d) =>
+          d.label.toLowerCase().includes('contrat de bail signé') ||
+          d.conditions.toLowerCase() === 'locataire'
+      );
+      if (currentPack.withDomiciliation && !hasDomiciliationDoc && hasLeaseLandlordDoc) {
+        currentPack.withDomiciliation = false;
+      }
     }
-    currentPack.title = buildDefaultPackTitle({
-      procedureType: currentPack.procedureType,
-      legalForm: currentPack.legalForm,
-      withDomiciliation: currentPack.withDomiciliation,
-      activityType: currentPack.activityType,
-    });
+    if (!hasExplicitTitle || !currentPack.title.trim()) {
+      currentPack.title = buildDefaultPackTitle({
+        procedureType: currentPack.procedureType,
+        legalForm: currentPack.legalForm,
+        withDomiciliation: currentPack.withDomiciliation,
+        activityType: currentPack.activityType,
+      });
+    }
     bundles.push({
       pack: currentPack,
       fees: currentFees,
@@ -274,6 +279,7 @@ export function parseFormalitiesCsv(
     currentFees = [];
     currentDocs = [];
     section = 'none';
+    hasExplicitTitle = false;
   };
 
   for (const rawRow of rows) {
@@ -304,7 +310,7 @@ export function parseFormalitiesCsv(
         title: '',
         procedureType,
         activityType,
-        legalForm: 'SARL/SARLU',
+        legalForm: 'SARL',
         withDomiciliation: false,
         defaultCapital: 1000000,
         notes: '',
@@ -338,6 +344,25 @@ export function parseFormalitiesCsv(
       continue;
     }
 
+    if (c0.startsWith('intitulé') || c0.startsWith('intitule')) {
+      if (c1.trim()) {
+        currentPack.title = c1.trim();
+        hasExplicitTitle = true;
+      }
+      continue;
+    }
+
+    if (c0.startsWith('capital')) {
+      const cap = parseFrenchNumber(c1);
+      if (cap > 0) currentPack.defaultCapital = cap;
+      continue;
+    }
+
+    if (c0.startsWith('notes')) {
+      currentPack.notes = c1.trim();
+      continue;
+    }
+
     if (c0.startsWith('frais administratif')) {
       section = 'fees';
       continue;
@@ -348,7 +373,7 @@ export function parseFormalitiesCsv(
       continue;
     }
 
-    if (c1.toLowerCase().includes('sous-total')) {
+    if (c1.toLowerCase().includes('sous-total') || c2.toLowerCase().includes('sous-total')) {
       continue;
     }
 
@@ -401,4 +426,154 @@ export function parseFormalitiesCsv(
 
   flushPack();
   return bundles;
+}
+
+function escapeCsvSemicolonCell(value: string): string {
+  const safe = String(value ?? '').replace(/\r?\n/g, ' ');
+  if (/[;"\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+function formatCsvRow(cols: string[]): string {
+  return cols.map(escapeCsvSemicolonCell).join(';');
+}
+
+export function exportFormalitiesToCsv(
+  packs: FormalityPack[],
+  fees: FormalityAdminFee[],
+  documents: FormalityDocumentItem[]
+): string {
+  const sortedPacks = [...packs].sort((a, b) => {
+    const procOrder = a.procedureType.localeCompare(b.procedureType, 'fr');
+    if (procOrder !== 0) return procOrder;
+    return a.title.localeCompare(b.title, 'fr');
+  });
+
+  const lines: string[] = [];
+
+  sortedPacks.forEach((pack, packIndex) => {
+    if (packIndex > 0) {
+      lines.push(formatCsvRow(['', '', '', '', '', '']));
+    }
+    const activityText =
+      pack.activityType === 'Non réglementée' ? 'NON - RÈGLEMENTÉE' : 'RÈGLEMENTÉE';
+    lines.push(formatCsvRow(['Activité', activityText, '', '', '', '']));
+    lines.push(formatCsvRow(['Démarche', pack.procedureType, '', '', '', '']));
+    lines.push(formatCsvRow(['Statut Juridique', pack.legalForm, '', '', '', '']));
+    lines.push(formatCsvRow(['Domiciliation', pack.withDomiciliation ? 'AVEC' : 'SANS', '', '', '', '']));
+    lines.push(formatCsvRow(['Intitulé', pack.title, '', '', '', '']));
+    lines.push(formatCsvRow(['Capital de référence', String(pack.defaultCapital || 1000000), '', '', '', '']));
+    if (pack.notes.trim()) {
+      lines.push(formatCsvRow(['Notes', pack.notes.trim(), '', '', '', '']));
+    }
+
+    const packFees = fees
+      .filter((f) => f.packId === pack.id)
+      .sort((a, b) => a.orderIndex - b.orderIndex);
+    const packDocs = documents
+      .filter((d) => d.packId === pack.id)
+      .sort((a, b) => a.orderIndex - b.orderIndex);
+    const referenceCapital = pack.defaultCapital || 1000000;
+    const subtotal = computePackAdminFeesTotal(packFees, referenceCapital);
+
+    lines.push(formatCsvRow(['Frais Administratifs', 'Qté', 'Détails', 'Taux', 'Montant (Ar)', 'Conditions']));
+    packFees.forEach((fee) => {
+      const lineTotal = computeAdminFeeLineTotal(fee, referenceCapital);
+      const rateCell =
+        fee.calculationMode === 'capital_percentage'
+          ? String(referenceCapital)
+          : String(fee.unitRate);
+      lines.push(
+        formatCsvRow([
+          '',
+          String(fee.quantity),
+          fee.label,
+          rateCell,
+          String(lineTotal),
+          fee.conditions || '',
+        ])
+      );
+    });
+    lines.push(formatCsvRow(['', 'Sous-total', '', '', String(subtotal), '']));
+
+    lines.push(formatCsvRow(['Liste des documents à fournir', 'Nombre', 'Détails', '', 'Observations', 'Conditions']));
+    packDocs.forEach((docItem) => {
+      lines.push(
+        formatCsvRow([
+          '',
+          String(docItem.quantity),
+          docItem.label,
+          '',
+          docItem.observations || '',
+          docItem.conditions || '',
+        ])
+      );
+    });
+  });
+
+  return lines.join('\r\n');
+}
+
+export function findMatchingFormalityPack(
+  candidate: Pick<
+    FormalityPack,
+    'entityId' | 'title' | 'procedureType' | 'activityType' | 'legalForm' | 'withDomiciliation'
+  >,
+  existingPacks: FormalityPack[]
+): FormalityPack | undefined {
+  const norm = (s: string) => s.trim().toLowerCase();
+  return existingPacks.find(
+    (p) =>
+      p.entityId === candidate.entityId &&
+      (norm(p.title) === norm(candidate.title) ||
+        (p.procedureType === candidate.procedureType &&
+          p.activityType === candidate.activityType &&
+          norm(p.legalForm) === norm(candidate.legalForm) &&
+          p.withDomiciliation === candidate.withDomiciliation))
+  );
+}
+
+export function buildClonedItemsForPack(params: {
+  sourceFees: FormalityAdminFee[];
+  sourceDocuments: FormalityDocumentItem[];
+  targetPackId: string;
+  targetEntityId: string;
+  startingFeeOrder?: number;
+  startingDocOrder?: number;
+  idSeed?: string;
+  nowIso?: string;
+}): {
+  fees: FormalityAdminFee[];
+  documents: FormalityDocumentItem[];
+} {
+  const seed = params.idSeed ?? `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const now = params.nowIso ?? new Date().toISOString();
+  const feeOffset = params.startingFeeOrder ?? 0;
+  const docOffset = params.startingDocOrder ?? 0;
+
+  const fees: FormalityAdminFee[] = [...params.sourceFees]
+    .sort((a, b) => a.orderIndex - b.orderIndex)
+    .map((f, idx) => ({
+      ...f,
+      id: `form-fee-${seed}-${idx + 1}`,
+      packId: params.targetPackId,
+      entityId: params.targetEntityId,
+      orderIndex: feeOffset + idx,
+      updatedAt: now,
+    }));
+
+  const documents: FormalityDocumentItem[] = [...params.sourceDocuments]
+    .sort((a, b) => a.orderIndex - b.orderIndex)
+    .map((d, idx) => ({
+      ...d,
+      id: `form-doc-${seed}-${idx + 1}`,
+      packId: params.targetPackId,
+      entityId: params.targetEntityId,
+      orderIndex: docOffset + idx,
+      updatedAt: now,
+    }));
+
+  return { fees, documents };
 }

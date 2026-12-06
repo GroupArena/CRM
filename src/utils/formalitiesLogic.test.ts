@@ -8,9 +8,12 @@ import {
   DEFAULT_FORMALITY_PACKS,
 } from '../services/seedData';
 import {
+  buildClonedItemsForPack,
   computeAdminFeeLineTotal,
   computePackAdminFeesTotal,
+  exportFormalitiesToCsv,
   filterDocumentsForClientConditions,
+  findMatchingFormalityPack,
   formatPackSummaryForClient,
   parseFormalitiesCsv,
 } from './formalitiesLogic';
@@ -95,4 +98,70 @@ test('client condition filtering and text summary export cleanly', () => {
   assert.match(summary, /ARENA BUSINESS CENTER/);
   assert.match(summary, /355/); // 5% of 2M = 100k + 2% of 2M = 40k + 150k + 18k + 40k + 5k + 2k = 355 000 Ar
   assert.doesNotMatch(summary, /Visa long séjour/);
+});
+
+test('exportFormalitiesToCsv round-trips packs, fees, documents, and custom titles cleanly', () => {
+  const customPack = {
+    ...DEFAULT_FORMALITY_PACKS[0],
+    id: 'form-pack-modif-sarl',
+    procedureType: 'Modification' as const,
+    legalForm: 'SARL',
+    withDomiciliation: true,
+    title: 'Modification gérant SARL — Avec domiciliation',
+    defaultCapital: 2500000,
+    notes: 'Inclut PV AG extraordinaire',
+  };
+  const customFees = DEFAULT_FORMALITY_ADMIN_FEES.filter(
+    (f) => f.packId === DEFAULT_FORMALITY_PACKS[3].id
+  ).map((f) => ({ ...f, packId: customPack.id }));
+  const customDocs = DEFAULT_FORMALITY_DOCUMENTS.filter(
+    (d) => d.packId === DEFAULT_FORMALITY_PACKS[3].id
+  ).map((d) => ({ ...d, packId: customPack.id }));
+
+  const csv = exportFormalitiesToCsv(
+    [...DEFAULT_FORMALITY_PACKS, customPack],
+    [...DEFAULT_FORMALITY_ADMIN_FEES, ...customFees],
+    [...DEFAULT_FORMALITY_DOCUMENTS, ...customDocs]
+  );
+
+  const reparsed = parseFormalitiesCsv(csv);
+  assert.equal(reparsed.length, 5);
+
+  const reparsedCustom = reparsed.find((b) => b.pack.procedureType === 'Modification');
+  assert.ok(reparsedCustom);
+  assert.equal(reparsedCustom.pack.title, 'Modification gérant SARL — Avec domiciliation');
+  assert.equal(reparsedCustom.pack.legalForm, 'SARL');
+  assert.equal(reparsedCustom.pack.withDomiciliation, true);
+  assert.equal(reparsedCustom.pack.defaultCapital, 2500000);
+  assert.equal(reparsedCustom.pack.notes, 'Inclut PV AG extraordinaire');
+  assert.equal(reparsedCustom.fees.length, customFees.length);
+  assert.equal(reparsedCustom.documents.length, customDocs.length);
+
+  const matched = findMatchingFormalityPack(reparsedCustom.pack, [customPack]);
+  assert.equal(matched?.id, customPack.id);
+});
+
+test('buildClonedItemsForPack copies fees and documents with sequential orderIndex', () => {
+  const sourceFees = DEFAULT_FORMALITY_ADMIN_FEES.filter(
+    (f) => f.packId === 'form-pack-creation-ei-avec'
+  );
+  const sourceDocs = DEFAULT_FORMALITY_DOCUMENTS.filter(
+    (d) => d.packId === 'form-pack-creation-ei-avec'
+  );
+
+  const cloned = buildClonedItemsForPack({
+    sourceFees,
+    sourceDocuments: sourceDocs,
+    targetPackId: 'form-pack-custom-target',
+    targetEntityId: 'arena-business-center',
+    startingFeeOrder: 3,
+    startingDocOrder: 2,
+    idSeed: 'testseed',
+  });
+
+  assert.equal(cloned.fees.length, sourceFees.length);
+  assert.equal(cloned.documents.length, sourceDocs.length);
+  assert.equal(cloned.fees[0].packId, 'form-pack-custom-target');
+  assert.equal(cloned.fees[0].orderIndex, 3);
+  assert.equal(cloned.documents[0].orderIndex, 2);
 });
