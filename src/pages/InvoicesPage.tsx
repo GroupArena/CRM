@@ -114,6 +114,8 @@ export function InvoicesPage() {
             inv.invoiceNumber,
             contact?.fullName ?? '',
             company?.legalName ?? '',
+            company?.legalStatus ?? '',
+            formatCompanyRecipientName(company),
             company?.tradeName ?? '',
           ]
             .join(' ')
@@ -380,7 +382,7 @@ export function InvoicesPage() {
                             to={`/companies/${company.id}`}
                             className="font-medium text-slate-900 hover:text-blue-700 block leading-snug"
                           >
-                            {company.tradeName || company.legalName}
+                            {formatCompanyRecipientName(company)}
                           </Link>
                         ) : (
                           <span className="font-medium text-slate-900 block leading-snug">

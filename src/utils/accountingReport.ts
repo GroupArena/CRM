@@ -11,6 +11,7 @@ import type {
 } from '../types';
 import {
   computeEuroConversion,
+  formatCompanyRecipientName,
   getEffectiveInvoiceApprovalStatus,
   getEntityShortCode,
   resolveInvoiceStatus,
@@ -111,11 +112,15 @@ function isDateInRange(isoDate: string | undefined, dateFrom?: string, dateTo?: 
 }
 
 function formatLineSummary(
-  items: Array<{ label: string; quantity: number; lineTotal: number }>
+  items: Array<{ label: string; quantity: number; lineTotal: number; lineType?: 'item' | 'discount' }>
 ): string {
   if (items.length === 0) return '';
   return items
-    .map((item) => `${item.label} (x${item.quantity})`)
+    .map((item) =>
+      item.lineType === 'discount'
+        ? `${item.label} (-${item.lineTotal})`
+        : `${item.label} (x${item.quantity})`
+    )
     .join(' | ');
 }
 
@@ -285,7 +290,7 @@ export function compileAccountingReport(
         entityName,
         issueDate: (inv.issueDate || inv.createdAt).slice(0, 10),
         dueOrValidDate: (inv.dueDate || '').slice(0, 10),
-        clientName: company?.legalName || company?.tradeName || contact?.fullName || 'Particulier',
+        clientName: formatCompanyRecipientName(company) || contact?.fullName || 'Particulier',
         contactName: contact?.fullName ?? '',
         clientNif: company?.nif ?? '',
         clientStat: company?.stat ?? '',
@@ -313,6 +318,7 @@ export function compileAccountingReport(
       if (filter.granularity === 'line' && items.length > 0) {
         items.forEach((item, idx) => {
           lineCount += 1;
+          const sign = item.lineType === 'discount' ? -1 : 1;
           rows.push({
             ...baseRow,
             rowId: `${inv.id}-line-${item.id || idx}`,
@@ -320,8 +326,8 @@ export function compileAccountingReport(
             lineLabel: item.label,
             lineDescription: item.description ?? '',
             lineQuantity: Number(item.quantity) || 0,
-            lineUnitPrice: roundCurrency(Number(item.unitPrice) || 0),
-            lineTotal: roundCurrency(Number(item.lineTotal) || 0),
+            lineUnitPrice: sign * Math.abs(roundCurrency(Number(item.unitPrice) || 0)),
+            lineTotal: sign * Math.abs(roundCurrency(Number(item.lineTotal) || 0)),
           });
         });
       } else {
@@ -396,7 +402,7 @@ export function compileAccountingReport(
         entityName,
         issueDate: (q.issueDate || q.createdAt).slice(0, 10),
         dueOrValidDate: (q.validUntil || '').slice(0, 10),
-        clientName: company?.legalName || company?.tradeName || contact?.fullName || 'Particulier',
+        clientName: formatCompanyRecipientName(company) || contact?.fullName || 'Particulier',
         contactName: contact?.fullName ?? '',
         clientNif: company?.nif ?? '',
         clientStat: company?.stat ?? '',
@@ -424,6 +430,7 @@ export function compileAccountingReport(
       if (filter.granularity === 'line' && items.length > 0) {
         items.forEach((item, idx) => {
           lineCount += 1;
+          const sign = item.lineType === 'discount' ? -1 : 1;
           rows.push({
             ...baseRow,
             rowId: `${q.id}-line-${item.id || idx}`,
@@ -431,8 +438,8 @@ export function compileAccountingReport(
             lineLabel: item.label,
             lineDescription: item.description ?? '',
             lineQuantity: Number(item.quantity) || 0,
-            lineUnitPrice: roundCurrency(Number(item.unitPrice) || 0),
-            lineTotal: roundCurrency(Number(item.lineTotal) || 0),
+            lineUnitPrice: sign * Math.abs(roundCurrency(Number(item.unitPrice) || 0)),
+            lineTotal: sign * Math.abs(roundCurrency(Number(item.lineTotal) || 0)),
           });
         });
       } else {

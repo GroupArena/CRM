@@ -18,11 +18,17 @@ import {
   computeEuroConversion,
   computeInvoiceTotals,
   formatCatalogProductOptionLabel,
+  formatCompanyRecipientName,
   formatSignedCurrency,
   getDepositInvoicesForEntity,
+  INDIVIDUAL_COMPANY_SELECT_VALUE,
   isDiscountLine,
   isDiscountProduct,
+  normalizePersistedCompanyId,
+  partitionContactsForCompany,
   requiresSuperAdminValidation,
+  resolveClientSelectionOnCompanyChange,
+  resolveClientSelectionOnContactChange,
   resolveProductUnitPrice,
   type LineInput,
 } from '../../utils/billingLogic';
@@ -48,7 +54,6 @@ export function InvoiceFormModal({
 }: InvoiceFormModalProps) {
   const {
     authorizedEntities,
-    selectedEntityId,
     contacts,
     companies,
     products,
@@ -62,11 +67,10 @@ export function InvoiceFormModal({
   const { user } = useAuth();
   const isSalesCreator = requiresSuperAdminValidation(user);
 
-  const resolvedEntity =
-    defaultEntityId ||
-    (selectedEntityId !== 'all' ? selectedEntityId : authorizedEntities[0]?.id ?? 'arena-business-center');
+  const resolvedDefaultEntity =
+    defaultEntityId && defaultEntityId !== 'all' ? defaultEntityId : '';
 
-  const [entityId, setEntityId] = useState(resolvedEntity);
+  const [entityId, setEntityId] = useState(resolvedDefaultEntity);
   const [contactId, setContactId] = useState(defaultContactId ?? '');
   const [companyId, setCompanyId] = useState(defaultCompanyId ?? '');
   const [invoiceType, setInvoiceType] = useState<InvoiceType>('standard');
@@ -95,9 +99,11 @@ export function InvoiceFormModal({
 
   const entityProducts = useMemo(
     () =>
-      products.filter(
-        (p) => p.active && (p.entityIds.length === 0 || p.entityIds.includes(entityId))
-      ),
+      entityId
+        ? products.filter(
+            (p) => p.active && (p.entityIds.length === 0 || p.entityIds.includes(entityId))
+          )
+        : [],
     [products, entityId]
   );
 
@@ -160,6 +166,7 @@ export function InvoiceFormModal({
     setErrorMsg(null);
     setActiveTab('form');
     setDiscountPickerOpen(false);
+    setSelectedDiscountId('');
     if (initialInvoice) {
       const initialType: InvoiceType =
         initialInvoice.invoiceType === 'deposit'
@@ -171,7 +178,7 @@ export function InvoiceFormModal({
           : 'standard';
       setEntityId(initialInvoice.entityId);
       setContactId(initialInvoice.contactId);
-      setCompanyId(initialInvoice.companyId);
+      setCompanyId(initialInvoice.companyId || INDIVIDUAL_COMPANY_SELECT_VALUE);
       setInvoiceType(initialType);
       if (initialType === 'deposit' && initialInvoice.depositPercentage) {
         setDepositPercentage(initialInvoice.depositPercentage);
@@ -216,12 +223,20 @@ export function InvoiceFormModal({
       setLines(existing);
     } else {
       const today = new Date().toISOString().slice(0, 10);
-      const legal = legalSettings.find((l) => l.entityId === resolvedEntity);
-      setEntityId(resolvedEntity);
-      const initialCid = defaultContactId || contacts[0]?.id || '';
-      const initialCt = contacts.find((c) => c.id === initialCid);
+      const legal = resolvedDefaultEntity
+        ? legalSettings.find((l) => l.entityId === resolvedDefaultEntity)
+        : undefined;
+      setEntityId(resolvedDefaultEntity);
+      const initialCid = defaultContactId ?? '';
+      const initialCt = initialCid ? contacts.find((c) => c.id === initialCid) : undefined;
+      const initialCompanySelect =
+        defaultCompanyId !== undefined
+          ? defaultCompanyId || (initialCid ? INDIVIDUAL_COMPANY_SELECT_VALUE : '')
+          : initialCt
+          ? initialCt.companyId || INDIVIDUAL_COMPANY_SELECT_VALUE
+          : '';
       setContactId(initialCid);
-      setCompanyId(defaultCompanyId !== undefined ? defaultCompanyId : (initialCt?.companyId ?? ''));
+      setCompanyId(initialCompanySelect);
       setInvoiceType('standard');
       setDepositPercentage(30);
       setDeductedDepositInvoiceId('');
@@ -240,7 +255,7 @@ export function InvoiceFormModal({
   }, [
     open,
     initialInvoice,
-    resolvedEntity,
+    resolvedDefaultEntity,
     defaultContactId,
     defaultCompanyId,
     contacts,
@@ -279,10 +294,15 @@ export function InvoiceFormModal({
     return computeEuroConversion(totals.total, Number(euroExchangeRate));
   }, [showEuroConversion, totals.total, euroExchangeRate]);
 
+  const persistedCompanyId = normalizePersistedCompanyId(companyId);
   const previewEntity = authorizedEntities.find((e) => e.id === entityId);
   const previewLegal = legalSettings.find((l) => l.entityId === entityId);
-  const previewCompany = companies.find((c) => c.id === companyId);
+  const previewCompany = companies.find((c) => c.id === persistedCompanyId);
   const previewContact = contacts.find((c) => c.id === contactId);
+  const contactPartitions = useMemo(
+    () => partitionContactsForCompany(contacts, companyId, companies),
+    [contacts, companyId, companies]
+  );
 
   const addProductLine = (productIdToAdd?: string) => {
     const prod = products.find((p) => p.id === (productIdToAdd || selectedCatalogId));
@@ -347,7 +367,7 @@ export function InvoiceFormModal({
     if (!dep) return;
 
     setContactId(dep.contactId);
-    setCompanyId(dep.companyId || '');
+    setCompanyId(dep.companyId || INDIVIDUAL_COMPANY_SELECT_VALUE);
     if (dep.currency) {
       setCurrency(dep.currency);
     }
@@ -413,7 +433,7 @@ export function InvoiceFormModal({
             ...initialInvoice,
             entityId,
             contactId,
-            companyId,
+            companyId: persistedCompanyId,
             invoiceType,
             depositPercentage: persistedDepositPct,
             deductedDepositInvoiceId: cleanDeductedId,
@@ -435,7 +455,7 @@ export function InvoiceFormModal({
         await createInvoice({
           entityId,
           contactId,
-          companyId,
+          companyId: persistedCompanyId,
           invoiceType,
           depositPercentage: persistedDepositPct,
           deductedDepositInvoiceId: cleanDeductedId,
@@ -691,10 +711,9 @@ export function InvoiceFormModal({
                   const depCompany = companies.find((c) => c.id === dep.companyId);
                   const depContact = contacts.find((c) => c.id === dep.contactId);
                   const clientName =
-                    depCompany?.tradeName ||
-                    depCompany?.legalName ||
-                    depContact?.fullName ||
-                    'Client';
+                    depCompany
+                      ? formatCompanyRecipientName(depCompany)
+                      : depContact?.fullName || 'Client';
                   const paidOrTotal = dep.paidAmount > 0 ? dep.paidAmount : dep.total;
                   return (
                     <option key={dep.id} value={dep.id}>
@@ -723,12 +742,15 @@ export function InvoiceFormModal({
               onChange={(e) => {
                 const eid = e.target.value;
                 setEntityId(eid);
+                setSelectedDiscountId('');
                 setDeductedDepositInvoiceId('');
-                const legal = legalSettings.find((l) => l.entityId === eid);
-                if (legal) setLegalMentions(legal.defaultLegalMentions);
+                const legal = eid ? legalSettings.find((l) => l.entityId === eid) : undefined;
+                setLegalMentions(legal?.defaultLegalMentions || '');
+                if (legal?.bankName) setEuroBankName(legal.bankName);
               }}
               className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm"
             >
+              <option value="">Sélectionner</option>
               {authorizedEntities.map((e) => (
                 <option key={e.id} value={e.id}>
                   {e.name}
@@ -744,19 +766,62 @@ export function InvoiceFormModal({
               id="inv-contact"
               value={contactId}
               onChange={(e) => {
-                const cid = e.target.value;
-                setContactId(cid);
-                const ct = contacts.find((c) => c.id === cid);
-                setCompanyId(ct?.companyId ?? '');
+                const next = resolveClientSelectionOnContactChange(e.target.value, contacts);
+                setContactId(next.contactId);
+                setCompanyId(next.companySelectValue);
               }}
               className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm"
             >
               <option value="">Sélectionner</option>
-              {contacts.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.fullName}
-                </option>
-              ))}
+              {contactPartitions.mode === 'individual' ? (
+                <>
+                  {contactPartitions.primaryGroup.length > 0 && (
+                    <optgroup label="Contacts Particuliers">
+                      {contactPartitions.primaryGroup.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.fullName}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {contactPartitions.secondaryGroup.length > 0 && (
+                    <optgroup label="Contacts Entreprises">
+                      {contactPartitions.secondaryGroup.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.fullName}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </>
+              ) : contactPartitions.mode === 'company' ? (
+                <>
+                  {contactPartitions.primaryGroup.length > 0 && (
+                    <optgroup label="Contacts de l'entreprise">
+                      {contactPartitions.primaryGroup.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.fullName}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {contactPartitions.secondaryGroup.length > 0 && (
+                    <optgroup label="Autres contacts">
+                      {contactPartitions.secondaryGroup.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.fullName}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </>
+              ) : (
+                contactPartitions.primaryGroup.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.fullName}
+                  </option>
+                ))
+              )}
             </select>
           </div>
           <div>
@@ -766,13 +831,23 @@ export function InvoiceFormModal({
             <select
               id="inv-company"
               value={companyId}
-              onChange={(e) => setCompanyId(e.target.value)}
+              onChange={(e) => {
+                const next = resolveClientSelectionOnCompanyChange(
+                  e.target.value,
+                  contactId,
+                  companies,
+                  contacts
+                );
+                setCompanyId(next.companySelectValue);
+                setContactId(next.contactId);
+              }}
               className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm"
             >
-              <option value="">Particulier</option>
+              <option value="">Sélectionner</option>
+              <option value={INDIVIDUAL_COMPANY_SELECT_VALUE}>Particulier</option>
               {companies.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.legalName}
+                  {formatCompanyRecipientName(c)}
                 </option>
               ))}
             </select>

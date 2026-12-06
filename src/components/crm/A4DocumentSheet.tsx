@@ -22,6 +22,7 @@ import type {
 import { getEntityInvoiceTheme } from '../../utils/branding';
 import {
   computeEuroConversion,
+  formatCompanyRecipientName,
   formatDocumentLineDisplayLabel,
   formatInlineAddress,
   formatSignedDocumentAmount,
@@ -489,9 +490,9 @@ export function A4DocumentSheet({
             {kind === 'quote' ? 'DESTINATAIRE:' : 'FACTURÉ À:'}
           </p>
           <p className="font-bold text-slate-900">
-            {company?.legalName || contact?.fullName || 'Client'}
+            {formatCompanyRecipientName(company) || contact?.fullName || 'Client'}
           </p>
-          {company?.legalName && contact?.fullName && (
+          {Boolean(formatCompanyRecipientName(company)) && contact?.fullName && (
             <p className="text-slate-600">À l&apos;attention de : {contact.fullName}</p>
           )}
           {clientAddressLine && <p>{clientAddressLine}</p>}
@@ -538,7 +539,7 @@ export function A4DocumentSheet({
         {docTitle} <span className="font-sans font-semibold text-slate-500">· N° {documentNumber}</span>
       </div>
       <div className="text-slate-500 truncate max-w-[340px]">
-        {company?.legalName || contact?.fullName || 'Client'}
+        {formatCompanyRecipientName(company) || contact?.fullName || 'Client'}
       </div>
     </div>
   );

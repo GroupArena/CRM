@@ -7,6 +7,7 @@ import { PAYMENT_METHODS, type PaymentMethod } from '../types';
 import { EmptyState } from '../components/ui/EmptyState';
 import { PaymentFormModal } from '../components/crm/PaymentFormModal';
 import { formatCurrency, formatDateFr } from '../utils/crmLogic';
+import { formatCompanyRecipientName } from '../utils/billingLogic';
 
 export function PaymentsPage() {
   const {
@@ -200,7 +201,7 @@ export function PaymentsPage() {
                             to={`/companies/${company.id}`}
                             className="font-medium text-slate-900 hover:text-blue-700"
                           >
-                            {company.tradeName || company.legalName}
+                            {formatCompanyRecipientName(company)}
                           </Link>
                         ) : contact ? (
                           <Link

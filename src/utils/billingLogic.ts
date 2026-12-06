@@ -647,9 +647,9 @@ export function normalizePersistedCompanyId(companySelectValue: string): string 
 }
 
 export function formatCompanyRecipientName(
-  company?: Pick<Company, 'legalName' | 'legalStatus'> | null
+  company?: (Pick<Company, 'legalStatus'> & { legalName?: string; tradeName?: string }) | null
 ): string {
-  const legalName = (company?.legalName ?? '').trim();
+  const legalName = (company?.legalName ?? '').trim() || (company?.tradeName ?? '').trim();
   if (!legalName) return '';
   const legalStatus = (company?.legalStatus ?? '').trim();
   if (!legalStatus || legalStatus.toLowerCase() === 'autre') {
@@ -660,6 +660,39 @@ export function formatCompanyRecipientName(
     legalName
   );
   return alreadyHasStatusAtEnd ? legalName : `${legalName} ${legalStatus}`;
+}
+
+export function partitionContactsForCompany<
+  T extends Pick<Contact, 'id' | 'companyId'>,
+  C extends Pick<Company, 'id' | 'primaryContactId'>
+>(
+  contacts: T[],
+  companySelectValue: string,
+  companies: C[]
+): {
+  mode: 'all' | 'individual' | 'company';
+  primaryGroup: T[];
+  secondaryGroup: T[];
+} {
+  if (!companySelectValue) {
+    return { mode: 'all', primaryGroup: contacts, secondaryGroup: [] };
+  }
+  if (companySelectValue === INDIVIDUAL_COMPANY_SELECT_VALUE) {
+    return {
+      mode: 'individual',
+      primaryGroup: contacts.filter((c) => !c.companyId),
+      secondaryGroup: contacts.filter((c) => Boolean(c.companyId)),
+    };
+  }
+  const selectedCompany = companies.find((c) => c.id === companySelectValue);
+  const isAffiliated = (c: T) =>
+    c.companyId === companySelectValue ||
+    (Boolean(selectedCompany?.primaryContactId) && c.id === selectedCompany?.primaryContactId);
+  return {
+    mode: 'company',
+    primaryGroup: contacts.filter(isAffiliated),
+    secondaryGroup: contacts.filter((c) => !isAffiliated(c)),
+  };
 }
 
 export function resolveClientSelectionOnContactChange(

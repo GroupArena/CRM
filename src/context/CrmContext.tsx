@@ -170,6 +170,7 @@ import {
   computeRemovedLineItemIds,
   DEFAULT_PRODUCT_CATEGORIES,
   DEFAULT_PRODUCT_FOLDERS,
+  formatCompanyRecipientName,
   getEntityShortCode,
   getManagedCatalogList,
   getNextSequenceNumber,
@@ -2582,7 +2583,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       const clientCompany = companies.find((c) => c.id === invoice.companyId);
       const clientContact = contacts.find((c) => c.id === invoice.contactId);
       const clientLabel =
-        clientCompany?.tradeName || clientCompany?.legalName || clientContact?.fullName || 'Client';
+        formatCompanyRecipientName(clientCompany) || clientContact?.fullName || 'Client';
       await emitNotification({
         type: 'invoice_validation_requested',
         entityId: invoice.entityId,

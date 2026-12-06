@@ -278,7 +278,6 @@ export function ContactDetailPage() {
       <QuoteFormModal
         open={quoteOpen}
         onClose={() => setQuoteOpen(false)}
-        defaultEntityId={activeEntityId}
         defaultContactId={contact.id}
         defaultCompanyId={contact.companyId}
       />

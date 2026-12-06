@@ -20,6 +20,7 @@ import {
 } from './branding';
 import {
   computeEuroConversion,
+  formatCompanyRecipientName,
   formatDocumentLineDisplayLabel,
   formatInlineAddress,
   formatSignedDocumentAmount,
@@ -307,7 +308,8 @@ export async function buildArenaA4Pdf(
   const CONTENT_BOTTOM_LIMIT = 279;
   const CONTINUATION_TOP_Y = 23;
   const currencyLabel = input.currency === 'MGA' ? 'Ariary' : input.currency;
-  const clientTitle = ctx.company?.legalName || ctx.contact?.fullName || 'Client';
+  const clientTitle =
+    formatCompanyRecipientName(ctx.company) || ctx.contact?.fullName || 'Client';
 
   const drawTopAngledBanner = () => {
     doc.setFillColor(...theme.softTintRgb);
@@ -444,7 +446,7 @@ export async function buildArenaA4Pdf(
   doc.setFontSize(8);
   doc.setTextColor(31, 41, 55);
 
-  if (ctx.company?.legalName && ctx.contact?.fullName) {
+  if (Boolean(formatCompanyRecipientName(ctx.company)) && ctx.contact?.fullName) {
     doc.text(`À l'attention de : ${ctx.contact.fullName}`, 14, clientY);
     clientY += 4;
   }

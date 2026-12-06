@@ -3,7 +3,7 @@ import { AlertTriangle } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { useCrm } from '../../context/CrmContext';
 import type { Contact } from '../../types';
-import { findDuplicateContacts } from '../../utils/billingLogic';
+import { findDuplicateContacts, formatCompanyRecipientName } from '../../utils/billingLogic';
 
 interface ContactFormModalProps {
   open: boolean;
@@ -187,7 +187,7 @@ export function ContactFormModal({
               <option value="">Particulier / Indépendant</option>
               {companies.map((comp) => (
                 <option key={comp.id} value={comp.id}>
-                  {comp.legalName}
+                  {formatCompanyRecipientName(comp)}
                 </option>
               ))}
             </select>
