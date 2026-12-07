@@ -517,5 +517,80 @@ test('buildArenaA4Pdf supports multi-page quotes and invoices when items or note
   );
 });
 
+test('buildArenaA4Pdf renders quotes and invoices containing Offre early bird discount lines cleanly', async () => {
+  const { buildArenaA4Pdf } = await import('./pdfExport');
+
+  const ctx = {
+    entity: {
+      id: 'arena-business-center',
+      name: 'Arena Business Center',
+      slug: 'arena-business-center',
+      description: 'Domiciliation & Bureaux',
+      color: '#19283E',
+      active: true,
+      createdAt: '2026-01-01',
+      updatedAt: '2026-01-01',
+    },
+    legal: {
+      id: 'leg-abc',
+      entityId: 'arena-business-center',
+      entityCode: 'ABC',
+      legalName: 'ARENA BUSINESS CENTER SARL',
+      nif: '1234567890',
+      stat: '9876543210',
+      rcs: '2026B001',
+      address: 'Antananarivo 101',
+      phone: '+261 34 00 000 00',
+      email: 'contact@abc.test',
+      paymentTerms: 'Paiement à réception.',
+      defaultLegalMentions: 'TVA non applicable',
+      bankAccountHolder: 'ARENA BUSINESS CENTER SARL',
+      bankName: 'BNI Madagascar',
+      iban: 'MG460000500001',
+      bic: 'BNIMGXXX',
+      updatedAt: '2026-01-01',
+    },
+  };
+
+  const discountQuotePdf = await buildArenaA4Pdf(
+    {
+      kind: 'quote',
+      documentNumber: 'DEV-ABC-2026-0095',
+      entityId: 'arena-business-center',
+      issueDate: '2026-12-04',
+      secondaryDate: '2027-01-04',
+      currency: 'MGA',
+      subtotal: 900000,
+      total: 900000,
+      items: [
+        {
+          label: 'Domiciliation commerciale annuelle',
+          quantity: 1,
+          unitPrice: 1000000,
+          lineTotal: 1000000,
+        },
+        {
+          label: 'Offre early bird',
+          description: 'Souscription avant le 31/12',
+          lineType: 'discount',
+          discountPercentage: 10,
+          quantity: 1,
+          unitPrice: 100000,
+          lineTotal: 100000,
+        },
+      ],
+    },
+    ctx
+  );
+
+  assert.equal(discountQuotePdf.fontsEmbedded, true);
+  assert.equal(discountQuotePdf.doc.getNumberOfPages(), 1);
+  const outBuf = Buffer.from(discountQuotePdf.doc.output('arraybuffer'));
+  assert.ok(outBuf.byteLength > 5000);
+  assert.ok(outBuf.byteLength < 250_000, `Expected compact PDF < 250KB, got ${outBuf.byteLength}`);
+  assert.match(outBuf.toString('latin1'), /\/Filter\s*\/FlateDecode/);
+});
+
+
 
 

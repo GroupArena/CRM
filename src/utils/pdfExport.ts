@@ -42,6 +42,7 @@ interface PdfDocContext {
 
 interface LoadedImageData {
   dataUrl: string;
+  format: 'PNG' | 'JPEG';
   width: number;
   height: number;
 }
@@ -53,12 +54,9 @@ interface FontSpec {
 }
 
 const ARENA_PDF_FONTS: FontSpec[] = [
-  { file: 'Poppins-Regular.ttf', family: 'Poppins', style: 'normal' },
-  { file: 'Poppins-SemiBold.ttf', family: 'Poppins', style: 'semibold' },
   { file: 'Poppins-Bold.ttf', family: 'Poppins', style: 'bold' },
   { file: 'Poppins-ExtraBold.ttf', family: 'Poppins', style: 'extrabold' },
   { file: 'Montserrat-Regular.ttf', family: 'Montserrat', style: 'normal' },
-  { file: 'Montserrat-Medium.ttf', family: 'Montserrat', style: 'medium' },
   { file: 'Montserrat-SemiBold.ttf', family: 'Montserrat', style: 'semibold' },
   { file: 'Montserrat-Bold.ttf', family: 'Montserrat', style: 'bold' },
 ];
@@ -171,7 +169,70 @@ export async function registerArenaPdfFonts(doc: jsPDF): Promise<PdfFontPalette>
   }
 }
 
-async function loadImageAsDataUrl(src?: string): Promise<LoadedImageData | null> {
+const cachedOptimizedImages = new Map<string, LoadedImageData>();
+
+function drawImageStepDown(
+  source: HTMLImageElement,
+  targetW: number,
+  targetH: number
+): HTMLCanvasElement | null {
+  const natW = source.naturalWidth || targetW;
+  const natH = source.naturalHeight || targetH;
+  if (natW <= 0 || natH <= 0) return null;
+
+  // Iterative 50% halving avoids aliasing when downscaling ultra-high-res logos for print
+  let curCanvas: HTMLCanvasElement | null = null;
+  let curW = natW;
+  let curH = natH;
+
+  while (curW * 0.5 > targetW && curH * 0.5 > targetH) {
+    const nextW = Math.max(targetW, Math.round(curW * 0.5));
+    const nextH = Math.max(targetH, Math.round(curH * 0.5));
+    const stepCanvas = document.createElement('canvas');
+    stepCanvas.width = nextW;
+    stepCanvas.height = nextH;
+    const stepCtx = stepCanvas.getContext('2d');
+    if (!stepCtx) return null;
+    stepCtx.imageSmoothingEnabled = true;
+    stepCtx.imageSmoothingQuality = 'high';
+    stepCtx.drawImage(curCanvas ?? source, 0, 0, nextW, nextH);
+    curCanvas = stepCanvas;
+    curW = nextW;
+    curH = nextH;
+  }
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = targetW;
+  outCanvas.height = targetH;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) return null;
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
+  outCtx.drawImage(curCanvas ?? source, 0, 0, targetW, targetH);
+  return outCanvas;
+}
+
+function canvasHasTransparency(canvas: HTMLCanvasElement): boolean {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return true;
+  try {
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    for (let i = 3; i < data.length; i += 16) {
+      if (data[i] < 250) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+async function loadImageAsDataUrl(
+  src?: string,
+  maxDims: { maxWidthPx: number; maxHeightPx: number } = {
+    maxWidthPx: 960,
+    maxHeightPx: 400,
+  }
+): Promise<LoadedImageData | null> {
   if (!src || typeof window === 'undefined' || typeof Image === 'undefined') return null;
   const trimmed = src.trim();
   if (!trimmed) return null;
@@ -181,25 +242,51 @@ async function loadImageAsDataUrl(src?: string): Promise<LoadedImageData | null>
     );
   const safeSrc = isLocalBrandAsset ? trimmed : sanitizeSafeImageSrc(trimmed);
   if (!safeSrc) return null;
+
+  const cacheKey = `${safeSrc}|${maxDims.maxWidthPx}x${maxDims.maxHeightPx}`;
+  const cached = cachedOptimizedImages.get(cacheKey);
+  if (cached) return cached;
+
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
-        const canvas = document.createElement('canvas');
-        canvas.width = img.naturalWidth || 300;
-        canvas.height = img.naturalHeight || 120;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
+        const natW = img.naturalWidth || 300;
+        const natH = img.naturalHeight || 120;
+        const scale = Math.min(1, maxDims.maxWidthPx / natW, maxDims.maxHeightPx / natH);
+        const targetW = Math.max(1, Math.round(natW * scale));
+        const targetH = Math.max(1, Math.round(natH * scale));
+
+        const canvas = drawImageStepDown(img, targetW, targetH);
+        if (!canvas) {
           resolve(null);
           return;
         }
-        ctx.drawImage(img, 0, 0);
-        resolve({
-          dataUrl: canvas.toDataURL('image/png'),
+
+        const pngDataUrl = canvas.toDataURL('image/png');
+        let chosenDataUrl = pngDataUrl;
+        let chosenFormat: 'PNG' | 'JPEG' = 'PNG';
+
+        // Use high-quality JPEG only for heavy opaque photo-like images (scans) while keeping logos/stamps lossless PNG
+        if (pngDataUrl.length > 250_000 && !canvasHasTransparency(canvas)) {
+          const jpgDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+          if (jpgDataUrl.length < pngDataUrl.length) {
+            chosenDataUrl = jpgDataUrl;
+            chosenFormat = 'JPEG';
+          }
+        }
+
+        const loaded: LoadedImageData = {
+          dataUrl: chosenDataUrl,
+          format: chosenFormat,
           width: canvas.width,
           height: canvas.height,
-        });
+        };
+        if (cachedOptimizedImages.size < 40) {
+          cachedOptimizedImages.set(cacheKey, loaded);
+        }
+        resolve(loaded);
       } catch {
         resolve(null);
       }
@@ -228,7 +315,7 @@ function drawFittedImage(
   }
   const drawX = alignRight ? x + (maxW - drawW) : x;
   const drawY = y + (maxH - drawH) / 2;
-  doc.addImage(img.dataUrl, 'PNG', drawX, drawY, drawW, drawH);
+  doc.addImage(img.dataUrl, img.format, drawX, drawY, drawW, drawH, undefined, 'MEDIUM');
 }
 
 function formatLongDateFr(dateStr?: string): string {
@@ -286,7 +373,7 @@ export async function buildArenaA4Pdf(
   input: UnifiedPdfDocumentInput,
   ctx: PdfDocContext
 ): Promise<{ doc: jsPDF; fontsEmbedded: boolean }> {
-  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
   const fonts = await registerArenaPdfFonts(doc);
   const theme = getEntityInvoiceTheme(ctx.entity?.id ?? input.entityId, ctx.entity?.color);
 
@@ -382,10 +469,12 @@ export async function buildArenaA4Pdf(
     resolveCustomEntityLogoUrl(entityKey, ctx.entity?.logoUrl, 'light') ||
     getBrandLogoPath(entityKey, 'light');
   const [logoData, stampData, signatureData] = await Promise.all([
-    loadImageAsDataUrl(logoSrc),
-    includeStampAndSignature ? loadImageAsDataUrl(ctx.legal?.stampImageUrl) : Promise.resolve(null),
+    loadImageAsDataUrl(logoSrc, { maxWidthPx: 960, maxHeightPx: 300 }),
     includeStampAndSignature
-      ? loadImageAsDataUrl(ctx.legal?.signatureImageUrl)
+      ? loadImageAsDataUrl(ctx.legal?.stampImageUrl, { maxWidthPx: 1080, maxHeightPx: 680 })
+      : Promise.resolve(null),
+    includeStampAndSignature
+      ? loadImageAsDataUrl(ctx.legal?.signatureImageUrl, { maxWidthPx: 880, maxHeightPx: 380 })
       : Promise.resolve(null),
   ]);
 

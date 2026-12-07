@@ -16,7 +16,7 @@ export function buildAccountingReportPdfDoc(
   filter: AccountingReportFilter,
   entities: CrmEntity[]
 ): jsPDF {
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
   const pageWidth = 297;
   const pageHeight = 210;
   const margin = 12;
