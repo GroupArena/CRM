@@ -1986,17 +1986,26 @@ test('diagnoseInvoiceWritePayloadsForRules identifies legacy quote field gaps, s
     id: 'quote-legacy',
     entityId: 'arena-business-center',
     status: 'Accepté',
+    quoteNumber: 'x',
+    subtotal: -5,
   });
   assert.ok(fullQuoteIssues.some((msg) => msg.includes('createdByUid')));
+  assert.ok(fullQuoteIssues.some((msg) => msg.includes('quoteNumber')));
+  assert.ok(fullQuoteIssues.some((msg) => msg.includes('subtotal')));
 
   const fp = buildInvoiceWriteDiagnosticFingerprint({
     invoice: cleanInv,
     items: cleanItems,
+    authUid: 'uid-admin',
     userDoc: { role: 'super_admin', active: true, entityIds: ['arena-business-center'] },
     quoteDoc: { id: 'quote-ok', entityId: 'arena-business-center', status: 'Accepté' },
     quoteProbeResult: 'ok',
+    stepTrace: 'invCreate=ok,item[0]Create=refusé(permission-denied)',
   });
   assert.match(fp, /rôle=super_admin/);
+  assert.match(fp, /uidMatch=true/);
+  assert.match(fp, /clésLigne0=\[/);
   assert.match(fp, /testDevisUpdate=ok/);
+  assert.match(fp, /trace=invCreate=ok/);
 });
 

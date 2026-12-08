@@ -684,19 +684,21 @@ export async function saveInvoiceWithItems(
     let detail: string | undefined;
 
     if (isFirestorePermissionError(error) && db) {
+      const firestoreDb = db;
+      const invRef = doc(firestoreDb, 'invoices', invoice.id);
       try {
         const fbUid = auth?.currentUser?.uid;
         let userReadError: string | null = null;
         let quoteReadError: string | null = null;
         const [userSnap, quoteSnap] = await Promise.all([
           fbUid
-            ? getDoc(doc(db, 'users', fbUid)).catch((err) => {
+            ? getDoc(doc(firestoreDb, 'users', fbUid)).catch((err) => {
                 userReadError = err instanceof Error ? err.message : String(err);
                 return null;
               })
             : Promise.resolve(null),
           convertQuoteId
-            ? getDoc(doc(db, 'quotes', convertQuoteId)).catch((err) => {
+            ? getDoc(doc(firestoreDb, 'quotes', convertQuoteId)).catch((err) => {
                 quoteReadError = err instanceof Error ? err.message : String(err);
                 return null;
               })
@@ -731,6 +733,87 @@ export async function saveInvoiceWithItems(
         }
         if (diag.reasons.length > 0) {
           detail = diag.reasons.join(' ');
+        } else if (isNew && userDocData?.role === 'super_admin') {
+          let createdInvoice = false;
+          const createdItemIds: string[] = [];
+          let stepTrace = '';
+          let stepFailed = false;
+
+          try {
+            await setDoc(invRef, {
+              ...cleanInv,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            createdInvoice = true;
+          } catch (invErr) {
+            const msg = invErr instanceof Error ? invErr.message : String(invErr);
+            stepFailed = true;
+            stepTrace = `invCreate=refusé(${msg})`;
+            targetPath = `invoices/${invoice.id}`;
+            targetOp = OperationType.CREATE;
+          }
+
+          if (!stepFailed) {
+            for (let idx = 0; idx < items.length; idx++) {
+              try {
+                await setDoc(doc(firestoreDb, 'invoiceItems', items[idx].id), cleanItems[idx]);
+                createdItemIds.push(items[idx].id);
+              } catch (itemErr) {
+                const msg = itemErr instanceof Error ? itemErr.message : String(itemErr);
+                stepFailed = true;
+                stepTrace = `invCreate=ok,item[${idx}]Create=refusé(${msg})`;
+                targetPath = `invoiceItems/${items[idx].id}`;
+                targetOp = OperationType.CREATE;
+                break;
+              }
+            }
+          }
+
+          if (!stepFailed && convertQuoteId) {
+            try {
+              await updateDoc(doc(firestoreDb, 'quotes', convertQuoteId), {
+                status: 'Converti en facture',
+                convertedInvoiceId: invoice.id,
+                updatedAt: serverTimestamp(),
+              });
+            } catch (quoteErr) {
+              const msg = quoteErr instanceof Error ? quoteErr.message : String(quoteErr);
+              stepFailed = true;
+              stepTrace = `invCreate=ok,items(${items.length})=ok,quoteConvert=refusé(${msg})`;
+              targetPath = `quotes/${convertQuoteId}`;
+              targetOp = OperationType.UPDATE;
+            }
+          }
+
+          if (!stepFailed) {
+            return;
+          }
+
+          for (const createdItemId of createdItemIds) {
+            try {
+              await deleteDoc(doc(firestoreDb, 'invoiceItems', createdItemId));
+            } catch {
+              // Nettoyage meilleur effort
+            }
+          }
+          if (createdInvoice) {
+            try {
+              await deleteDoc(invRef);
+            } catch {
+              // Nettoyage meilleur effort
+            }
+          }
+
+          const fingerprint = buildInvoiceWriteDiagnosticFingerprint({
+            invoice: cleanInv,
+            items: cleanItems,
+            authUid: fbUid,
+            userDoc: userDocData,
+            quoteDoc: quoteDocData,
+            stepTrace,
+          });
+          detail = `Écriture isolée bloquée sur ${targetPath} (${targetOp}). Base : ${activeFirebaseTarget.projectId} / ${activeFirebaseTarget.databaseId} (${activeFirebaseTarget.configSource}). [${fingerprint}]`;
         } else {
           let quoteProbeResult: string | undefined;
           if (
@@ -742,7 +825,7 @@ export async function saveInvoiceWithItems(
             )
           ) {
             try {
-              await updateDoc(doc(db, 'quotes', convertQuoteId), {
+              await updateDoc(doc(firestoreDb, 'quotes', convertQuoteId), {
                 status: quoteDocData.status,
                 updatedAt: serverTimestamp(),
               });
@@ -758,6 +841,7 @@ export async function saveInvoiceWithItems(
           const fingerprint = buildInvoiceWriteDiagnosticFingerprint({
             invoice: cleanInv,
             items: cleanItems,
+            authUid: fbUid,
             userDoc: userDocData,
             quoteDoc: quoteDocData,
             quoteProbeResult,

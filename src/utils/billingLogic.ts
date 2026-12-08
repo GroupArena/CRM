@@ -2429,8 +2429,42 @@ export function diagnoseQuoteDocForFullQuoteRule(
   if ('createdByUid' in quoteDoc && !VALID_ID_RE.test(String(quoteDoc.createdByUid ?? ''))) {
     issues.push('createdByUid invalide');
   }
-  if ('contactId' in quoteDoc && !String(quoteDoc.contactId ?? '').trim()) {
-    issues.push('contactId vide');
+  if ('contactId' in quoteDoc && (typeof quoteDoc.contactId !== 'string' || quoteDoc.contactId.length < 1 || quoteDoc.contactId.length > 128)) {
+    issues.push('contactId invalide');
+  }
+  if ('quoteNumber' in quoteDoc && (typeof quoteDoc.quoteNumber !== 'string' || quoteDoc.quoteNumber.length < 3 || quoteDoc.quoteNumber.length > 60)) {
+    issues.push('quoteNumber invalide');
+  }
+  if ('status' in quoteDoc && !ALLOWED_QUOTE_STATUSES.includes(String(quoteDoc.status ?? ''))) {
+    issues.push('status invalide');
+  }
+  for (const [strKey, minLen, maxLen] of [
+    ['issueDate', 1, 40],
+    ['validUntil', 1, 40],
+    ['currency', 1, 10],
+    ['companyId', 0, 128],
+    ['opportunityId', 0, 128],
+    ['convertedInvoiceId', 0, 128],
+    ['notes', 0, 3000],
+    ['legalMentions', 0, 3000],
+    ['euroBankName', 0, 120],
+    ['euroRateDate', 0, 40],
+    ['acceptedAt', 0, 40],
+    ['refusedAt', 0, 40],
+  ] as const) {
+    const err = checkOptionalStringField(quoteDoc, strKey, minLen, maxLen);
+    if (err) issues.push(err);
+  }
+  for (const numKey of ['subtotal', 'vatAmount', 'total'] as const) {
+    if (numKey in quoteDoc) {
+      const n = quoteDoc[numKey];
+      if (typeof n !== 'number' || !Number.isFinite(n) || n < 0) {
+        issues.push(`${numKey} invalide`);
+      }
+    }
+  }
+  if ('showEuroConversion' in quoteDoc && typeof quoteDoc.showEuroConversion !== 'boolean') {
+    issues.push('showEuroConversion invalide');
   }
   if ('pdfUrl' in quoteDoc) {
     const pdf = quoteDoc.pdfUrl;
@@ -2759,11 +2793,13 @@ export function diagnoseInvoiceWritePayloadsForRules(params: {
 export function buildInvoiceWriteDiagnosticFingerprint(params: {
   invoice: Record<string, unknown>;
   items: Record<string, unknown>[];
+  authUid?: string | null;
   userDoc?: Record<string, unknown> | null;
   quoteDoc?: Record<string, unknown> | null;
   quoteProbeResult?: string;
+  stepTrace?: string;
 }): string {
-  const { invoice, items, userDoc, quoteDoc, quoteProbeResult } = params;
+  const { invoice, items, authUid, userDoc, quoteDoc, quoteProbeResult, stepTrace } = params;
   const role = userDoc ? String(userDoc.role ?? '?') : 'absent';
   const active = userDoc ? String(userDoc.active) : '?';
   const entCount =
@@ -2772,10 +2808,15 @@ export function buildInvoiceWriteDiagnosticFingerprint(params: {
   const invKeys = Object.keys(invoice).sort().join(',');
   const parts = [
     `rôle=${role}(active=${active},entités=${entCount})`,
+    `uidMatch=${authUid ? String(authUid === invoice.createdByUid) : '?'}`,
     `approval=${approval}`,
     `lignes=${items.length}`,
     `clésFacture=[${invKeys}]`,
   ];
+  if (items.length > 0) {
+    const itemKeys0 = Object.keys(items[0]).sort().join(',');
+    parts.push(`clésLigne0=[${itemKeys0}]`);
+  }
   if (quoteDoc) {
     const quoteIssues = diagnoseQuoteDocForFullQuoteRule(quoteDoc);
     parts.push(
@@ -2785,6 +2826,9 @@ export function buildInvoiceWriteDiagnosticFingerprint(params: {
   }
   if (quoteProbeResult) {
     parts.push(`testDevisUpdate=${quoteProbeResult}`);
+  }
+  if (stepTrace) {
+    parts.push(`trace=${stepTrace}`);
   }
   return parts.join(' | ');
 }
