@@ -19,6 +19,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
+  activeFirebaseTarget,
   auth,
   db,
   handleFirestoreError,
@@ -726,8 +727,7 @@ export async function saveInvoiceWithItems(
         if (diag.reasons.length > 0) {
           detail = diag.reasons.join(' ');
         } else {
-          detail =
-            'Les données locales respectent le schéma attendu ; vérifiez que les règles Firestore (firestore.rules) déployées sur cette base sont à jour.';
+          detail = `Les données locales respectent le schéma attendu. Base Firebase ciblée : ${activeFirebaseTarget.projectId} / ${activeFirebaseTarget.databaseId} (source : ${activeFirebaseTarget.configSource}) — vérifiez que firestore.rules est bien déployé sur cette base.`;
         }
       } catch {
         // Diagnostic non bloquant

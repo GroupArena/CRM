@@ -98,6 +98,12 @@ if (isFirebaseConfigured) {
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+export const activeFirebaseTarget = {
+  projectId: firebaseConfig.projectId || '',
+  databaseId: firebaseConfig.firestoreDatabaseId || '(default)',
+  configSource: envConfig.projectId ? 'env (VITE_FIREBASE_*)' : 'firebase-applet-config.json',
+};
+
 export { app, auth, db };
 
 export enum OperationType {
