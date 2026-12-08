@@ -1020,8 +1020,9 @@ service cloud.firestore {
         && hasEntityAccess(incoming().entityId);
       allow update: if canWriteCrmData() && isValidId(quoteId)
         && incoming().id == existing().id && incoming().entityId == existing().entityId
-        && incoming().createdByUid == existing().createdByUid
-        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && (!('createdByUid' in existing()) || incoming().createdByUid == existing().createdByUid)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
         && hasEntityAccess(existing().entityId)
         && (
           isValidQuote(incoming())
