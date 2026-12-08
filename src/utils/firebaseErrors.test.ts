@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatFirebaseAuthErrorFr,
+  formatFirestoreActionErrorMessage,
   isFirestoreOfflineError,
   isFirestorePermissionError,
+  parseFirestoreErrorInfo,
 } from './firebaseErrors';
 
 test('isFirestoreOfflineError detects standard client offline and timeout errors', () => {
@@ -55,4 +57,24 @@ test('formatFirebaseAuthErrorFr maps auth and offline errors to actionable Frenc
     formatFirebaseAuthErrorFr({ code: 'auth/too-many-requests', message: 'too-many-requests' }),
     /Trop de tentatives/i
   );
+});
+
+test('parseFirestoreErrorInfo and formatFirestoreActionErrorMessage expose path and operation cleanly', () => {
+  const raw = JSON.stringify({
+    error: 'Missing or insufficient permissions.',
+    operationType: 'update',
+    path: 'quotes/quote-123',
+    authInfo: { userId: 'u-1', email: 'secret@example.com' },
+  });
+  const parsed = parseFirestoreErrorInfo(new Error(raw));
+  assert.deepEqual(parsed, {
+    error: 'Missing or insufficient permissions.',
+    operationType: 'update',
+    path: 'quotes/quote-123',
+  });
+
+  const formatted = formatFirestoreActionErrorMessage(new Error(raw));
+  assert.match(formatted, /quotes\/quote-123/);
+  assert.match(formatted, /update/);
+  assert.doesNotMatch(formatted, /secret@example\.com/);
 });

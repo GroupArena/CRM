@@ -118,3 +118,55 @@ export function formatFirebaseAuthErrorFr(error: unknown): string {
 
   return 'Connexion impossible. Vérifiez vos identifiants ou la configuration Firebase.';
 }
+
+export interface ParsedFirestoreErrorInfo {
+  error: string;
+  operationType?: string;
+  path?: string | null;
+}
+
+export function parseFirestoreErrorInfo(error: unknown): ParsedFirestoreErrorInfo | null {
+  const raw = extractErrorMessage(error).trim();
+  if (!raw.startsWith('{') || !raw.endsWith('}')) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof parsed.error !== 'string') return null;
+    return {
+      error: parsed.error,
+      operationType: typeof parsed.operationType === 'string' ? parsed.operationType : undefined,
+      path: typeof parsed.path === 'string' || parsed.path === null ? parsed.path : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function formatFirestoreActionErrorMessage(
+  error: unknown,
+  fallback = "Une erreur est survenue lors de l'opération Firestore."
+): string {
+  if (isFirestoreOfflineError(error)) {
+    return 'Cloud Firestore est temporairement inaccessible (connexion lente ou hors ligne).';
+  }
+  const parsed = parseFirestoreErrorInfo(error);
+  if (parsed) {
+    const isPerm =
+      parsed.error.toLowerCase().includes('permission') ||
+      parsed.error.toLowerCase().includes('insufficient permissions');
+    const location = parsed.path ? ` sur « ${parsed.path} »` : '';
+    const op = parsed.operationType ? ` (${parsed.operationType})` : '';
+    if (isPerm) {
+      return `Droits Firestore insuffisants ou règle de sécurité bloquante${location}${op}.`;
+    }
+    return `${parsed.error}${location}${op}`;
+  }
+  const msg = extractErrorMessage(error).trim();
+  if (!msg) return fallback;
+  if (isFirestorePermissionError(error)) {
+    return `Droits Firestore insuffisants ou règle de sécurité bloquante : ${msg}`;
+  }
+  return msg;
+}
+

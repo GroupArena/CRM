@@ -20,6 +20,7 @@ import {
 } from '../firebase';
 import {
   formatFirebaseAuthErrorFr,
+  formatFirestoreActionErrorMessage,
   isAccountAccessDeniedError,
   isFirestoreOfflineError,
   isFirestorePermissionError,
@@ -120,7 +121,6 @@ import {
   deleteUserDoc,
   ensureUserProfile,
   markNotificationReadDoc,
-  markQuoteConvertedDoc,
   recordPaymentAndUpdateInvoice,
   renameProductCatalogFieldDoc,
   saveActionDoc,
@@ -403,7 +403,10 @@ interface CrmContextValue {
   updateQuoteStatus: (quoteId: string, status: QuoteStatus) => Promise<void>;
   deleteQuote: (quoteId: string) => Promise<void>;
   convertQuoteToInvoice: (quoteId: string) => Promise<Invoice | null>;
-  createInvoice: (payload: InvoiceInputPayload) => Promise<Invoice>;
+  createInvoice: (
+    payload: InvoiceInputPayload,
+    options?: { convertQuoteId?: string }
+  ) => Promise<Invoice>;
   updateInvoice: (invoice: Invoice, lines: LineInput[]) => Promise<void>;
   deleteInvoice: (invoiceId: string) => Promise<void>;
   approveInvoice: (invoiceId: string) => Promise<void>;
@@ -1335,10 +1338,15 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   const emitNotification = async (
     payload: Omit<CrmNotification, 'id' | 'createdAt' | 'readByUids'>
   ) => {
+    const activeUid =
+      (authMode === 'firebase' ? auth?.currentUser?.uid || currentUser?.uid : currentUser?.uid) ??
+      payload.actorUid ??
+      'system';
     const notif: CrmNotification = {
       ...payload,
+      actorUid: activeUid,
       id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      readByUids: currentUser?.uid ? [currentUser.uid] : [],
+      readByUids: activeUid ? [activeUid] : [],
       createdAt: new Date().toISOString(),
     };
     if (authMode === 'demo') {
@@ -1347,7 +1355,11 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         notifications: [notif, ...(prev.notifications ?? [])],
       }));
     } else if (authMode === 'firebase') {
-      await saveNotificationDoc(notif);
+      try {
+        await saveNotificationDoc(notif);
+      } catch (err) {
+        console.warn('Notification Firestore ignorée :', err);
+      }
     }
   };
 
@@ -1475,10 +1487,13 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     summary: string
   ) => {
     if (!currentUser) return;
+    const activeUid =
+      (authMode === 'firebase' ? auth?.currentUser?.uid || currentUser.uid : currentUser.uid) ??
+      'system';
     const log: AuditLog = {
       id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       entityId: entityId || 'group',
-      actorUid: currentUser.uid,
+      actorUid: activeUid,
       actorName: currentUser.displayName,
       actionType,
       targetType,
@@ -2397,7 +2412,9 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       euroExchangeRate: showEuro ? Number(payload.euroExchangeRate) : undefined,
       euroBankName: showEuro ? (payload.euroBankName ?? '').trim() : undefined,
       euroRateDate: showEuro ? (payload.euroRateDate || payload.issueDate) : undefined,
-      createdByUid: currentUser?.uid ?? 'system',
+      createdByUid:
+        (authMode === 'firebase' ? auth?.currentUser?.uid || currentUser?.uid : currentUser?.uid) ??
+        'system',
       createdAt: now,
       updatedAt: now,
     };
@@ -2573,7 +2590,10 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const createInvoice = async (payload: InvoiceInputPayload): Promise<Invoice> => {
+  const createInvoice = async (
+    payload: InvoiceInputPayload,
+    options?: { convertQuoteId?: string }
+  ): Promise<Invoice> => {
     const now = new Date().toISOString();
     const year = Number((payload.issueDate || now).slice(0, 4)) || new Date().getFullYear();
     const { number, nextCounter } = await allocateNumber('FAC', payload.entityId, year);
@@ -2591,6 +2611,9 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     const needsValidation = requiresSuperAdminValidation(currentUser);
     const showEuro = Boolean(payload.showEuroConversion && payload.euroExchangeRate && payload.euroExchangeRate > 0);
     const currency = payload.currency || settings.defaultCurrency || 'MGA';
+    const activeUid =
+      (authMode === 'firebase' ? auth?.currentUser?.uid || currentUser?.uid : currentUser?.uid) ??
+      'system';
 
     const invoice: Invoice = {
       id: invoiceId,
@@ -2609,9 +2632,9 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       status: needsValidation ? 'Brouillon' : payload.status ?? 'Émise',
       approvalStatus: needsValidation ? 'pending_approval' : 'approved',
       submittedForApprovalAt: needsValidation ? now : undefined,
-      submittedByUid: needsValidation ? currentUser?.uid : undefined,
+      submittedByUid: needsValidation ? activeUid : undefined,
       submittedByName: needsValidation ? currentUser?.displayName : undefined,
-      approvedByUid: !needsValidation ? currentUser?.uid : undefined,
+      approvedByUid: !needsValidation ? activeUid : undefined,
       approvedByName: !needsValidation ? currentUser?.displayName : undefined,
       approvedAt: !needsValidation ? now : undefined,
       showEuroConversion: showEuro,
@@ -2628,7 +2651,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       remainingAmount: totals.total,
       legalMentions: payload.legalMentions,
       notes: payload.notes,
-      createdByUid: currentUser?.uid ?? 'system',
+      createdByUid: activeUid,
       createdAt: now,
       updatedAt: now,
     };
@@ -2657,13 +2680,25 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         invoices: [invoice, ...prev.invoices],
         invoiceItems: [...prev.invoiceItems, ...items],
+        quotes: options?.convertQuoteId
+          ? prev.quotes.map((q) =>
+              q.id === options.convertQuoteId
+                ? {
+                    ...q,
+                    status: 'Converti en facture',
+                    convertedInvoiceId: invoice.id,
+                    updatedAt: now,
+                  }
+                : q
+            )
+          : prev.quotes,
         numberingCounters: [
           ...prev.numberingCounters.filter((c) => c.id !== nextCounter.id),
           nextCounter,
         ],
       }));
     } else {
-      await saveInvoiceWithItems(invoice, items, true);
+      await saveInvoiceWithItems(invoice, items, true, [], options?.convertQuoteId);
     }
 
     const typeSummary =
@@ -3043,50 +3078,37 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       const today = new Date().toISOString().slice(0, 10);
       const dueDate = addDaysToDateIso(today, 30);
 
-      const createdInvoice = await createInvoice({
-        entityId: quote.entityId,
-        contactId: quote.contactId,
-        companyId: quote.companyId,
-        quoteId: quote.id,
-        issueDate: today,
-        dueDate,
-        currency: quote.currency,
-        showEuroConversion: quote.showEuroConversion,
-        euroExchangeRate: quote.euroExchangeRate,
-        euroBankName: quote.euroBankName,
-        euroRateDate: quote.euroRateDate,
-        notes: quote.notes || `Facture issue du devis ${quote.quoteNumber}.`,
-        legalMentions: quote.legalMentions,
-        status: 'Émise',
-        lines: items.map((i, idx) => ({
-          id: `ii-conv-${Date.now()}-${idx}`,
-          productId: i.productId,
-          lineType: i.lineType,
-          discountPercentage: i.discountPercentage,
-          label: i.label,
-          description: i.description,
-          quantity: i.quantity,
-          unitPrice: i.unitPrice,
-          vatRate: i.vatRate,
-          orderIndex: i.orderIndex ?? idx,
-        })),
-      });
-
-      const updatedQuote: Quote = {
-        ...quote,
-        status: 'Converti en facture',
-        convertedInvoiceId: createdInvoice.id,
-        updatedAt: new Date().toISOString(),
-      };
-
-      if (authMode === 'demo') {
-        persistDemoState((prev) => ({
-          ...prev,
-          quotes: prev.quotes.map((q) => (q.id === updatedQuote.id ? updatedQuote : q)),
-        }));
-      } else {
-        await markQuoteConvertedDoc(quote.id, createdInvoice.id);
-      }
+      const createdInvoice = await createInvoice(
+        {
+          entityId: quote.entityId,
+          contactId: quote.contactId,
+          companyId: quote.companyId ?? '',
+          quoteId: quote.id,
+          issueDate: today,
+          dueDate,
+          currency: quote.currency,
+          showEuroConversion: quote.showEuroConversion,
+          euroExchangeRate: quote.euroExchangeRate,
+          euroBankName: quote.euroBankName,
+          euroRateDate: quote.euroRateDate,
+          notes: quote.notes || `Facture issue du devis ${quote.quoteNumber}.`,
+          legalMentions: quote.legalMentions ?? '',
+          status: 'Émise',
+          lines: items.map((i, idx) => ({
+            id: `ii-conv-${Date.now()}-${idx}`,
+            productId: i.productId,
+            lineType: i.lineType,
+            discountPercentage: i.discountPercentage,
+            label: i.label,
+            description: i.description,
+            quantity: i.quantity,
+            unitPrice: i.unitPrice,
+            vatRate: i.vatRate,
+            orderIndex: i.orderIndex ?? idx,
+          })),
+        },
+        { convertQuoteId: quote.id }
+      );
 
       addToast({
         type: 'success',
@@ -3095,16 +3117,13 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       });
       return createdInvoice;
     } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Une erreur est survenue lors de la conversion du devis en facture.';
       addToast({
         type: 'error',
         title: 'Conversion en facture impossible',
-        description: message.includes('permission') || message.includes('PERMISSION_DENIED')
-          ? 'Droits Firestore insuffisants ou règle de sécurité bloquante lors de la création de la facture.'
-          : message,
+        description: formatFirestoreActionErrorMessage(
+          error,
+          'Une erreur est survenue lors de la conversion du devis en facture.'
+        ),
       });
       throw error;
     } finally {
@@ -3124,7 +3143,9 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       paymentDate: payload.paymentDate,
       paymentMethod: payload.paymentMethod,
       reference: payload.reference.trim(),
-      recordedByUid: currentUser?.uid ?? 'system',
+      recordedByUid:
+        (authMode === 'firebase' ? auth?.currentUser?.uid || currentUser?.uid : currentUser?.uid) ??
+        'system',
       notes: payload.notes.trim(),
       createdAt: new Date().toISOString(),
     };

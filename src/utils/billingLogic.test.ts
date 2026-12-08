@@ -56,6 +56,12 @@ import {
   resolveInvoiceStatus,
   resolveManagedCatalogOptions,
   resolveProductUnitPrice,
+  sanitizeCounterEntityCode,
+  sanitizeInvoiceForWrite,
+  sanitizeInvoiceItemForWrite,
+  sanitizeNotificationForWrite,
+  sanitizeQuoteForWrite,
+  sanitizeQuoteItemForWrite,
   shouldRenderStampAndSignature,
   validateProductInput,
 } from './billingLogic';
@@ -1753,5 +1759,129 @@ test('Invoice deletion cascades items, payments, notifications, and unlinks sour
   assert.equal(next.quotes[0].status, 'Accepté');
   assert.equal('convertedInvoiceId' in next.quotes[0], false);
   assert.equal(next.quotes[0].updatedAt, '2026-12-04T12:05:00Z');
+});
+
+test('Firestore sanitizers strip null/undefined fields, clamp strings, and enforce valid counter codes', () => {
+  assert.equal(sanitizeCounterEntityCode('ABC-CUSTOM-1234567890'), 'ABC-CUSTOM-12345');
+  assert.equal(sanitizeCounterEntityCode('@@@'), 'GRP');
+
+  const dirtyInvoice = {
+    id: 'inv-1',
+    entityId: 'arena-business-center',
+    contactId: 'ct-1',
+    companyId: null as unknown as string,
+    quoteId: 'quote-1',
+    invoiceNumber: 'FAC-ABC-2026-0002',
+    invoiceType: 'standard' as const,
+    depositPercentage: 0,
+    status: 'Émise' as const,
+    approvalStatus: 'approved' as const,
+    approvedByUid: 'uid-1',
+    approvedByName: 'A'.repeat(180),
+    approvedAt: '2026-12-08T01:00:00Z',
+    showEuroConversion: false,
+    euroExchangeRate: 0,
+    euroBankName: null as unknown as string,
+    issueDate: '2026-12-08',
+    dueDate: '2027-01-07',
+    currency: 'MGA',
+    subtotal: 100000,
+    vatAmount: 0,
+    total: 100000,
+    paidAmount: 0,
+    remainingAmount: 100000,
+    legalMentions: null as unknown as string,
+    notes: 'B'.repeat(3500),
+    createdByUid: 'uid-1',
+    createdAt: '2026-12-08T01:00:00Z',
+    updatedAt: '2026-12-08T01:00:00Z',
+  };
+  const cleanInv = sanitizeInvoiceForWrite(dirtyInvoice);
+  assert.equal('companyId' in cleanInv, false);
+  assert.equal('depositPercentage' in cleanInv, false);
+  assert.equal('euroExchangeRate' in cleanInv, false);
+  assert.equal('euroBankName' in cleanInv, false);
+  assert.equal('legalMentions' in cleanInv, false);
+  assert.equal((cleanInv.approvedByName as string).length, 120);
+  assert.equal((cleanInv.notes as string).length, 3000);
+
+  const cleanItem = sanitizeInvoiceItemForWrite({
+    id: 'ii-1',
+    invoiceId: 'inv-1',
+    entityId: 'arena-business-center',
+    productId: null as unknown as string,
+    lineType: null as unknown as 'item',
+    discountPercentage: null as unknown as number,
+    label: '  ',
+    description: null as unknown as string,
+    quantity: 1,
+    unitPrice: 100000,
+    vatRate: 0,
+    lineTotal: 100000,
+    orderIndex: 0,
+  });
+  assert.equal('productId' in cleanItem, false);
+  assert.equal('lineType' in cleanItem, false);
+  assert.equal('discountPercentage' in cleanItem, false);
+  assert.equal('description' in cleanItem, false);
+  assert.equal(cleanItem.label, 'Prestation');
+
+  const cleanQuote = sanitizeQuoteForWrite({
+    id: 'q-1',
+    entityId: 'arena-business-center',
+    contactId: 'ct-1',
+    companyId: null as unknown as string,
+    quoteNumber: 'DEV-ABC-2026-0001',
+    status: 'Envoyé',
+    issueDate: '2026-12-08',
+    validUntil: '2027-01-07',
+    currency: 'MGA',
+    subtotal: 100000,
+    vatAmount: 0,
+    total: 100000,
+    notes: 'Test',
+    legalMentions: 'Mentions',
+    showEuroConversion: false,
+    euroExchangeRate: 0,
+    createdByUid: 'uid-1',
+    createdAt: '2026-12-08T01:00:00Z',
+    updatedAt: '2026-12-08T01:00:00Z',
+  });
+  assert.equal('companyId' in cleanQuote, false);
+  assert.equal('euroExchangeRate' in cleanQuote, false);
+
+  const cleanQuoteItem = sanitizeQuoteItemForWrite({
+    id: 'qi-1',
+    quoteId: 'q-1',
+    entityId: 'arena-business-center',
+    productId: '',
+    label: 'Pack',
+    description: 'D'.repeat(2500),
+    quantity: 1,
+    unitPrice: 50000,
+    vatRate: 0,
+    lineTotal: 50000,
+    orderIndex: 0,
+  });
+  assert.equal('productId' in cleanQuoteItem, false);
+  assert.equal((cleanQuoteItem.description as string).length, 2000);
+
+  const cleanNotif = sanitizeNotificationForWrite({
+    id: 'notif-1',
+    type: 'invoice_validation_requested',
+    entityId: 'arena-business-center',
+    invoiceId: 'inv-1',
+    invoiceNumber: 'FAC-ABC-2026-0002',
+    title: 'T'.repeat(250),
+    message: 'M'.repeat(700),
+    actorUid: 'uid-1',
+    actorName: 'N'.repeat(150),
+    recipientRoles: ['super_admin'],
+    readByUids: ['uid-1'],
+    createdAt: '2026-12-08T01:00:00Z',
+  });
+  assert.equal((cleanNotif.title as string).length, 200);
+  assert.equal((cleanNotif.message as string).length, 600);
+  assert.equal((cleanNotif.actorName as string).length, 120);
 });
 

@@ -1983,5 +1983,277 @@ export function getInvoiceRubberStampSpec(
   return null;
 }
 
+function isSafeHttpUrlForFirestore(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  return trimmed.length > 0 && trimmed.length <= 500 && /^https?:\/\/[^\s<>"]+$/i.test(trimmed);
+}
+
+function cleanOptionalString(val: unknown, maxLen: number): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  if (!trimmed) return undefined;
+  return trimmed.slice(0, maxLen);
+}
+
+function cleanOptionalId(val: unknown): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  if (!trimmed || !/^[a-zA-Z0-9_-]{1,128}$/.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+export function sanitizeCounterEntityCode(entityCode?: string | null): string {
+  const cleaned = (entityCode || 'GRP').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16);
+  return cleaned || 'GRP';
+}
+
+export function sanitizeQuoteForWrite(quote: Quote): Record<string, unknown> {
+  const showEuro = Boolean(
+    quote.showEuroConversion &&
+      typeof quote.euroExchangeRate === 'number' &&
+      Number.isFinite(quote.euroExchangeRate) &&
+      quote.euroExchangeRate > 0
+  );
+  const clean: Record<string, unknown> = {
+    id: quote.id,
+    entityId: quote.entityId,
+    contactId: quote.contactId,
+    quoteNumber: (quote.quoteNumber || 'DEV').trim().slice(0, 60),
+    status: quote.status,
+    issueDate: (quote.issueDate || new Date().toISOString().slice(0, 10)).slice(0, 40),
+    validUntil: (quote.validUntil || quote.issueDate || new Date().toISOString().slice(0, 10)).slice(0, 40),
+    currency: (quote.currency || 'MGA').trim().slice(0, 10) || 'MGA',
+    subtotal: Math.max(0, Number(quote.subtotal) || 0),
+    vatAmount: Math.max(0, Number(quote.vatAmount) || 0),
+    total: Math.max(0, Number(quote.total) || 0),
+    showEuroConversion: showEuro,
+    createdByUid: (quote.createdByUid || 'system').trim().slice(0, 128) || 'system',
+  };
+
+  const companyId = cleanOptionalId(quote.companyId);
+  if (companyId) clean.companyId = companyId;
+  const opportunityId = cleanOptionalId(quote.opportunityId);
+  if (opportunityId) clean.opportunityId = opportunityId;
+  if (typeof quote.notes === 'string') clean.notes = quote.notes.slice(0, 3000);
+  if (typeof quote.legalMentions === 'string') clean.legalMentions = quote.legalMentions.slice(0, 3000);
+  if (showEuro) {
+    clean.euroExchangeRate = Number(quote.euroExchangeRate);
+    const bankName = cleanOptionalString(quote.euroBankName, 120);
+    if (bankName !== undefined) clean.euroBankName = bankName;
+    const rateDate = cleanOptionalString(quote.euroRateDate, 40);
+    if (rateDate !== undefined) clean.euroRateDate = rateDate;
+  }
+  if (isSafeHttpUrlForFirestore(quote.pdfUrl)) {
+    clean.pdfUrl = quote.pdfUrl.trim();
+  }
+  const acceptedAt = cleanOptionalString(quote.acceptedAt, 40);
+  if (acceptedAt) clean.acceptedAt = acceptedAt;
+  const refusedAt = cleanOptionalString(quote.refusedAt, 40);
+  if (refusedAt) clean.refusedAt = refusedAt;
+  const convertedInvoiceId = cleanOptionalId(quote.convertedInvoiceId);
+  if (convertedInvoiceId) clean.convertedInvoiceId = convertedInvoiceId;
+
+  return clean;
+}
+
+export function sanitizeQuoteItemForWrite(item: QuoteItem): Record<string, unknown> {
+  const isDiscount = item.lineType === 'discount';
+  const clean: Record<string, unknown> = {
+    id: item.id,
+    quoteId: item.quoteId,
+    entityId: item.entityId,
+    label: (item.label || 'Prestation').trim().slice(0, 200) || 'Prestation',
+    quantity: Math.max(0, Number(item.quantity) || 0),
+    unitPrice: Math.max(0, Number(item.unitPrice) || 0),
+    vatRate: Math.max(0, Number(item.vatRate) || 0),
+    lineTotal: Math.max(0, Number(item.lineTotal) || 0),
+    orderIndex: Math.max(0, Number(item.orderIndex) || 0),
+  };
+  const productId = cleanOptionalId(item.productId);
+  if (productId) clean.productId = productId;
+  if (isDiscount) {
+    clean.lineType = 'discount';
+    if (
+      item.discountPercentage !== undefined &&
+      item.discountPercentage !== null &&
+      Number.isFinite(Number(item.discountPercentage))
+    ) {
+      clean.discountPercentage = Math.max(0, Math.min(100, Number(item.discountPercentage)));
+    }
+  } else if (item.lineType === 'item') {
+    clean.lineType = 'item';
+  }
+  if (typeof item.description === 'string') {
+    clean.description = item.description.slice(0, 2000);
+  }
+  return clean;
+}
+
+export function sanitizeInvoiceForWrite(invoice: Invoice): Record<string, unknown> {
+  const showEuro = Boolean(
+    invoice.showEuroConversion &&
+      typeof invoice.euroExchangeRate === 'number' &&
+      Number.isFinite(invoice.euroExchangeRate) &&
+      invoice.euroExchangeRate > 0
+  );
+  const clean: Record<string, unknown> = {
+    id: invoice.id,
+    entityId: invoice.entityId,
+    contactId: invoice.contactId,
+    invoiceNumber: (invoice.invoiceNumber || 'FAC').trim().slice(0, 60),
+    status: invoice.status,
+    issueDate: (invoice.issueDate || new Date().toISOString().slice(0, 10)).slice(0, 40),
+    dueDate: (invoice.dueDate || invoice.issueDate || new Date().toISOString().slice(0, 10)).slice(0, 40),
+    currency: (invoice.currency || 'MGA').trim().slice(0, 10) || 'MGA',
+    subtotal: Math.max(0, Number(invoice.subtotal) || 0),
+    vatAmount: Math.max(0, Number(invoice.vatAmount) || 0),
+    total: Math.max(0, Number(invoice.total) || 0),
+    paidAmount: Math.max(0, Number(invoice.paidAmount) || 0),
+    remainingAmount: Math.max(0, Number(invoice.remainingAmount) || 0),
+    showEuroConversion: showEuro,
+    createdByUid: (invoice.createdByUid || 'system').trim().slice(0, 128) || 'system',
+  };
+
+  const companyId = cleanOptionalId(invoice.companyId);
+  if (companyId) clean.companyId = companyId;
+  const quoteId = cleanOptionalId(invoice.quoteId);
+  if (quoteId) clean.quoteId = quoteId;
+  if (
+    invoice.invoiceType === 'standard' ||
+    invoice.invoiceType === 'deposit' ||
+    invoice.invoiceType === 'balance'
+  ) {
+    clean.invoiceType = invoice.invoiceType;
+  }
+  if (
+    typeof invoice.depositPercentage === 'number' &&
+    Number.isFinite(invoice.depositPercentage) &&
+    invoice.depositPercentage > 0 &&
+    invoice.depositPercentage <= 100
+  ) {
+    clean.depositPercentage = invoice.depositPercentage;
+  }
+  const deductedDepositInvoiceId = cleanOptionalId(invoice.deductedDepositInvoiceId);
+  if (deductedDepositInvoiceId) clean.deductedDepositInvoiceId = deductedDepositInvoiceId;
+  if (
+    typeof invoice.deductedDepositAmount === 'number' &&
+    Number.isFinite(invoice.deductedDepositAmount) &&
+    invoice.deductedDepositAmount >= 0
+  ) {
+    clean.deductedDepositAmount = invoice.deductedDepositAmount;
+  }
+  if (
+    invoice.approvalStatus === 'pending_approval' ||
+    invoice.approvalStatus === 'approved' ||
+    invoice.approvalStatus === 'rejected'
+  ) {
+    clean.approvalStatus = invoice.approvalStatus;
+  }
+
+  const submittedForApprovalAt = cleanOptionalString(invoice.submittedForApprovalAt, 40);
+  if (submittedForApprovalAt) clean.submittedForApprovalAt = submittedForApprovalAt;
+  const submittedByUid = cleanOptionalId(invoice.submittedByUid);
+  if (submittedByUid) clean.submittedByUid = submittedByUid;
+  const submittedByName = cleanOptionalString(invoice.submittedByName, 120);
+  if (submittedByName) clean.submittedByName = submittedByName;
+
+  const approvedByUid = cleanOptionalId(invoice.approvedByUid);
+  if (approvedByUid) clean.approvedByUid = approvedByUid;
+  const approvedByName = cleanOptionalString(invoice.approvedByName, 120);
+  if (approvedByName) clean.approvedByName = approvedByName;
+  const approvedAt = cleanOptionalString(invoice.approvedAt, 40);
+  if (approvedAt) clean.approvedAt = approvedAt;
+
+  const rejectedByUid = cleanOptionalId(invoice.rejectedByUid);
+  if (rejectedByUid) clean.rejectedByUid = rejectedByUid;
+  const rejectedByName = cleanOptionalString(invoice.rejectedByName, 120);
+  if (rejectedByName) clean.rejectedByName = rejectedByName;
+  const rejectedAt = cleanOptionalString(invoice.rejectedAt, 40);
+  if (rejectedAt) clean.rejectedAt = rejectedAt;
+  const rejectedReason = cleanOptionalString(invoice.rejectedReason, 500);
+  if (rejectedReason) clean.rejectedReason = rejectedReason;
+
+  if (showEuro) {
+    clean.euroExchangeRate = Number(invoice.euroExchangeRate);
+    const bankName = cleanOptionalString(invoice.euroBankName, 120);
+    if (bankName !== undefined) clean.euroBankName = bankName;
+    const rateDate = cleanOptionalString(invoice.euroRateDate, 40);
+    if (rateDate !== undefined) clean.euroRateDate = rateDate;
+  }
+
+  if (typeof invoice.legalMentions === 'string') {
+    clean.legalMentions = invoice.legalMentions.slice(0, 3000);
+  }
+  if (typeof invoice.notes === 'string') {
+    clean.notes = invoice.notes.slice(0, 3000);
+  }
+  if (isSafeHttpUrlForFirestore(invoice.pdfUrl)) {
+    clean.pdfUrl = invoice.pdfUrl.trim();
+  }
+
+  return clean;
+}
+
+export function sanitizeInvoiceItemForWrite(item: InvoiceItem): Record<string, unknown> {
+  const isDiscount = item.lineType === 'discount';
+  const clean: Record<string, unknown> = {
+    id: item.id,
+    invoiceId: item.invoiceId,
+    entityId: item.entityId,
+    label: (item.label || 'Prestation').trim().slice(0, 200) || 'Prestation',
+    quantity: Math.max(0, Number(item.quantity) || 0),
+    unitPrice: Math.max(0, Number(item.unitPrice) || 0),
+    vatRate: Math.max(0, Number(item.vatRate) || 0),
+    lineTotal: Math.max(0, Number(item.lineTotal) || 0),
+    orderIndex: Math.max(0, Number(item.orderIndex) || 0),
+  };
+  const productId = cleanOptionalId(item.productId);
+  if (productId) clean.productId = productId;
+  if (isDiscount) {
+    clean.lineType = 'discount';
+    if (
+      item.discountPercentage !== undefined &&
+      item.discountPercentage !== null &&
+      Number.isFinite(Number(item.discountPercentage))
+    ) {
+      clean.discountPercentage = Math.max(0, Math.min(100, Number(item.discountPercentage)));
+    }
+  } else if (item.lineType === 'item') {
+    clean.lineType = 'item';
+  }
+  if (typeof item.description === 'string') {
+    clean.description = item.description.slice(0, 2000);
+  }
+  return clean;
+}
+
+export function sanitizeNotificationForWrite(
+  notification: CrmNotification
+): Record<string, unknown> {
+  const clean: Record<string, unknown> = {
+    id: notification.id,
+    type: notification.type,
+    entityId: notification.entityId,
+    invoiceId: notification.invoiceId,
+    invoiceNumber: (notification.invoiceNumber || '-').trim().slice(0, 60) || '-',
+    title: (notification.title || 'Notification').trim().slice(0, 200) || 'Notification',
+    message: (notification.message || 'Notification').trim().slice(0, 600) || 'Notification',
+    actorUid: (notification.actorUid || 'system').trim().slice(0, 128) || 'system',
+    recipientRoles: Array.isArray(notification.recipientRoles)
+      ? notification.recipientRoles.slice(0, 10)
+      : [],
+    readByUids: Array.isArray(notification.readByUids)
+      ? Array.from(new Set(notification.readByUids.filter((v) => typeof v === 'string' && v.trim()))).slice(0, 100)
+      : [],
+  };
+  const actorName = cleanOptionalString(notification.actorName, 120);
+  if (actorName) clean.actorName = actorName;
+  const targetUserUid = cleanOptionalId(notification.targetUserUid);
+  if (targetUserUid) clean.targetUserUid = targetUserUid;
+  return clean;
+}
+
+
 
 

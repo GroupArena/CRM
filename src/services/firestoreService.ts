@@ -76,7 +76,15 @@ import {
   DEFAULT_PIPELINE_STAGES,
   DEFAULT_TAGS,
 } from './seedData';
-import { formatDocumentNumber } from '../utils/billingLogic';
+import {
+  formatDocumentNumber,
+  sanitizeCounterEntityCode,
+  sanitizeInvoiceForWrite,
+  sanitizeInvoiceItemForWrite,
+  sanitizeNotificationForWrite,
+  sanitizeQuoteForWrite,
+  sanitizeQuoteItemForWrite,
+} from '../utils/billingLogic';
 import {
   findMatchingFormalityPack,
   type ParsedCsvPackBundle,
@@ -206,7 +214,10 @@ export async function ensureUserProfile(
         });
         const updatedSnap = await getDocFromServer(userRef);
         if (updatedSnap.exists()) {
-          return normalizeDoc<UserProfile>(updatedSnap.id, updatedSnap.data());
+          return {
+            ...normalizeDoc<UserProfile>(updatedSnap.id, updatedSnap.data()),
+            uid,
+          };
         }
       } catch (syncError) {
         console.warn(
@@ -216,7 +227,10 @@ export async function ensureUserProfile(
       }
     }
 
-    return resolved.profile;
+    return {
+      ...resolved.profile,
+      uid,
+    };
   } catch (error) {
     if (isAccountAccessDeniedError(error) || error instanceof FirestoreConnectionError) {
       throw error;
@@ -290,7 +304,7 @@ async function saveStandardDoc<T extends { id: string }>(
   delete clean.updatedAt;
   delete clean.lastActivityAt;
   for (const key of Object.keys(clean)) {
-    if (clean[key] === undefined) delete clean[key];
+    if (clean[key] === undefined || clean[key] === null) delete clean[key];
   }
   let effectiveOp: OperationType = isNew ? OperationType.CREATE : OperationType.UPDATE;
   try {
@@ -495,15 +509,29 @@ export async function allocateDocumentNumberFirestore(
   minSequence = 0
 ): Promise<string> {
   if (!db) throw new Error('Firestore non initialisé.');
-  const safeCode = (entityCode || 'GRP').replace(/[^a-zA-Z0-9_-]/g, '') || 'GRP';
+  const safeCode = sanitizeCounterEntityCode(entityCode);
   const counterId = `${prefix}-${safeCode}-${year}`;
   const counterRef = doc(db, 'numberingCounters', counterId);
   try {
     return await runTransaction(db, async (tx) => {
       const snap = await tx.get(counterRef);
-      const currentSeq = snap.exists() ? Number(snap.data().lastSequence || 0) : 0;
       const safeMinSeq = Number.isFinite(minSequence) && minSequence > 0 ? Math.floor(minSequence) : 0;
-      const nextSeq = Math.max(currentSeq, safeMinSeq) + 1;
+      if (snap.exists()) {
+        const existingData = snap.data() as Record<string, unknown>;
+        const currentSeq = Number(existingData.lastSequence || 0);
+        const nextSeq = Math.max(currentSeq, safeMinSeq) + 1;
+        tx.update(counterRef, {
+          lastSequence: nextSeq,
+          updatedAt: serverTimestamp(),
+        });
+        const resolvedCode =
+          typeof existingData.entityCode === 'string' && existingData.entityCode.trim()
+            ? existingData.entityCode.trim()
+            : safeCode;
+        const resolvedYear = Number(existingData.year) || year;
+        return formatDocumentNumber(prefix, resolvedCode, resolvedYear, nextSeq);
+      }
+      const nextSeq = safeMinSeq + 1;
       tx.set(counterRef, {
         id: counterId,
         prefix,
@@ -547,18 +575,7 @@ export async function saveQuoteWithItems(
   try {
     const batch = writeBatch(db);
     const quoteRef = doc(db, 'quotes', quote.id);
-    const cleanQuote: Record<string, unknown> = { ...quote };
-    delete cleanQuote.createdAt;
-    delete cleanQuote.updatedAt;
-    if (typeof cleanQuote.notes === 'string') {
-      cleanQuote.notes = cleanQuote.notes.slice(0, 3000);
-    }
-    if (typeof cleanQuote.legalMentions === 'string') {
-      cleanQuote.legalMentions = cleanQuote.legalMentions.slice(0, 3000);
-    }
-    for (const k of Object.keys(cleanQuote)) {
-      if (cleanQuote[k] === undefined) delete cleanQuote[k];
-    }
+    const cleanQuote = sanitizeQuoteForWrite(quote);
     if (isNew) {
       batch.set(quoteRef, {
         ...cleanQuote,
@@ -568,6 +585,11 @@ export async function saveQuoteWithItems(
     } else {
       batch.update(quoteRef, {
         ...cleanQuote,
+        ...(!('companyId' in cleanQuote) ? { companyId: deleteField() } : {}),
+        ...(!('opportunityId' in cleanQuote) ? { opportunityId: deleteField() } : {}),
+        ...(!('euroExchangeRate' in cleanQuote) ? { euroExchangeRate: deleteField() } : {}),
+        ...(!('euroBankName' in cleanQuote) ? { euroBankName: deleteField() } : {}),
+        ...(!('euroRateDate' in cleanQuote) ? { euroRateDate: deleteField() } : {}),
         updatedAt: serverTimestamp(),
       });
     }
@@ -580,20 +602,7 @@ export async function saveQuoteWithItems(
       }
     }
     for (const item of items) {
-      const cleanItem: Record<string, unknown> = {
-        ...item,
-        label: (item.label || 'Prestation').trim().slice(0, 200) || 'Prestation',
-        description:
-          typeof item.description === 'string' ? item.description.slice(0, 2000) : undefined,
-        quantity: Math.max(0, Number(item.quantity) || 0),
-        unitPrice: Math.max(0, Number(item.unitPrice) || 0),
-        vatRate: Math.max(0, Number(item.vatRate) || 0),
-        lineTotal: Math.max(0, Number(item.lineTotal) || 0),
-        orderIndex: Math.max(0, Number(item.orderIndex) || 0),
-      };
-      for (const k of Object.keys(cleanItem)) {
-        if (cleanItem[k] === undefined) delete cleanItem[k];
-      }
+      const cleanItem = sanitizeQuoteItemForWrite(item);
       batch.set(doc(db, 'quoteItems', item.id), cleanItem);
     }
     await batch.commit();
@@ -610,24 +619,14 @@ export async function saveInvoiceWithItems(
   invoice: Invoice,
   items: InvoiceItem[],
   isNew: boolean,
-  removedItemIds: string[] = []
+  removedItemIds: string[] = [],
+  convertQuoteId?: string
 ): Promise<void> {
   if (!db) throw new Error('Firestore non initialisé.');
   try {
     const batch = writeBatch(db);
     const invRef = doc(db, 'invoices', invoice.id);
-    const cleanInv: Record<string, unknown> = { ...invoice };
-    delete cleanInv.createdAt;
-    delete cleanInv.updatedAt;
-    if (typeof cleanInv.notes === 'string') {
-      cleanInv.notes = cleanInv.notes.slice(0, 3000);
-    }
-    if (typeof cleanInv.legalMentions === 'string') {
-      cleanInv.legalMentions = cleanInv.legalMentions.slice(0, 3000);
-    }
-    for (const k of Object.keys(cleanInv)) {
-      if (cleanInv[k] === undefined) delete cleanInv[k];
-    }
+    const cleanInv = sanitizeInvoiceForWrite(invoice);
     if (isNew) {
       batch.set(invRef, {
         ...cleanInv,
@@ -637,6 +636,19 @@ export async function saveInvoiceWithItems(
     } else {
       batch.update(invRef, {
         ...cleanInv,
+        ...(!('companyId' in cleanInv) ? { companyId: deleteField() } : {}),
+        ...(!('quoteId' in cleanInv) ? { quoteId: deleteField() } : {}),
+        ...(!('deductedDepositInvoiceId' in cleanInv)
+          ? { deductedDepositInvoiceId: deleteField() }
+          : {}),
+        ...(!('deductedDepositAmount' in cleanInv) ? { deductedDepositAmount: deleteField() } : {}),
+        ...(!('euroExchangeRate' in cleanInv) ? { euroExchangeRate: deleteField() } : {}),
+        ...(!('euroBankName' in cleanInv) ? { euroBankName: deleteField() } : {}),
+        ...(!('euroRateDate' in cleanInv) ? { euroRateDate: deleteField() } : {}),
+        ...(!('rejectedByUid' in cleanInv) ? { rejectedByUid: deleteField() } : {}),
+        ...(!('rejectedByName' in cleanInv) ? { rejectedByName: deleteField() } : {}),
+        ...(!('rejectedAt' in cleanInv) ? { rejectedAt: deleteField() } : {}),
+        ...(!('rejectedReason' in cleanInv) ? { rejectedReason: deleteField() } : {}),
         updatedAt: serverTimestamp(),
       });
     }
@@ -649,21 +661,15 @@ export async function saveInvoiceWithItems(
       }
     }
     for (const item of items) {
-      const cleanItem: Record<string, unknown> = {
-        ...item,
-        label: (item.label || 'Prestation').trim().slice(0, 200) || 'Prestation',
-        description:
-          typeof item.description === 'string' ? item.description.slice(0, 2000) : undefined,
-        quantity: Math.max(0, Number(item.quantity) || 0),
-        unitPrice: Math.max(0, Number(item.unitPrice) || 0),
-        vatRate: Math.max(0, Number(item.vatRate) || 0),
-        lineTotal: Math.max(0, Number(item.lineTotal) || 0),
-        orderIndex: Math.max(0, Number(item.orderIndex) || 0),
-      };
-      for (const k of Object.keys(cleanItem)) {
-        if (cleanItem[k] === undefined) delete cleanItem[k];
-      }
+      const cleanItem = sanitizeInvoiceItemForWrite(item);
       batch.set(doc(db, 'invoiceItems', item.id), cleanItem);
+    }
+    if (convertQuoteId) {
+      batch.update(doc(db, 'quotes', convertQuoteId), {
+        status: 'Converti en facture',
+        convertedInvoiceId: invoice.id,
+        updatedAt: serverTimestamp(),
+      });
     }
     await batch.commit();
   } catch (error) {
@@ -1146,11 +1152,7 @@ export async function appendAuditLog(log: AuditLog): Promise<void> {
 export async function saveNotificationDoc(notification: CrmNotification): Promise<void> {
   if (!db) return;
   const ref = doc(db, 'notifications', notification.id);
-  const clean: Record<string, unknown> = { ...notification };
-  delete clean.createdAt;
-  for (const k of Object.keys(clean)) {
-    if (clean[k] === undefined) delete clean[k];
-  }
+  const clean = sanitizeNotificationForWrite(notification);
   try {
     await setDoc(ref, {
       ...clean,

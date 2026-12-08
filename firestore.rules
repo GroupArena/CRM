@@ -1018,11 +1018,19 @@ service cloud.firestore {
         && incoming().id == quoteId && incoming().createdByUid == request.auth.uid
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
         && hasEntityAccess(incoming().entityId);
-      allow update: if canWriteCrmData() && isValidId(quoteId) && isValidQuote(incoming())
+      allow update: if canWriteCrmData() && isValidId(quoteId)
         && incoming().id == existing().id && incoming().entityId == existing().entityId
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
-        && hasEntityAccess(existing().entityId);
+        && hasEntityAccess(existing().entityId)
+        && (
+          isValidQuote(incoming())
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'convertedInvoiceId', 'updatedAt'])
+            && incoming().status in ['Brouillon', 'Envoyé', 'Accepté', 'Refusé', 'Expiré', 'Converti en facture']
+            && (!('convertedInvoiceId' in incoming()) || isValidString(incoming().convertedInvoiceId, 0, 128))
+          )
+        );
       allow delete: if isSuperAdmin() && isValidId(quoteId);
     }
 
@@ -1161,7 +1169,7 @@ service cloud.firestore {
     }
 
     match /numberingCounters/{counterId} {
-      allow get: if isActiveUser() && isValidId(counterId) && (resource == null || hasEntityAccess(existing().entityId));
+      allow get: if isActiveUser() && isValidId(counterId) && (resource == null || hasEntityAccess(resource.data.entityId));
       allow list: if isActiveUser() && (resource.data.entityId in userEntityIds() || isSuperAdmin());
       allow create: if canWriteCrmData() && isValidId(counterId) && isValidNumberingCounter(incoming())
         && incoming().id == counterId && incoming().updatedAt == request.time
