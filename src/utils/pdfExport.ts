@@ -6,6 +6,7 @@ import type {
   DocumentLineType,
   Invoice,
   InvoiceItem,
+  InvoiceStatus,
   InvoiceType,
   LegalSetting,
   Quote,
@@ -26,9 +27,11 @@ import {
   formatSignedDocumentAmount,
   getClientFiscalInfo,
   getDocumentAmountInWordsPrefix,
+  getInvoiceRubberStampSpec,
   getInvoiceTotalsDisplaySpec,
   isDiscountLine,
   parseFormattedDescriptionLines,
+  resolveInvoiceStatus,
   shouldRenderStampAndSignature,
 } from './billingLogic';
 import { formatInvoiceAmountInWords } from './numberToWordsFr';
@@ -346,6 +349,7 @@ interface UnifiedPdfDocumentInput {
   subtotal: number;
   total: number;
   invoiceType?: InvoiceType;
+  invoiceStatus?: InvoiceStatus;
   depositPercentage?: number;
   deductedDepositAmount?: number;
   showEuroConversion?: boolean;
@@ -485,6 +489,97 @@ export async function buildArenaA4Pdf(
   doc.setFont(fonts.headingFamily, fonts.headingExtraBoldStyle);
   doc.setFontSize(docTitle.length > 10 ? 17 : 22);
   doc.text(docTitle, 196, 28, { align: 'right' });
+
+  // Official status rubber stamp ("PAYÉ" blue / "EN RETARD" red) on Page 1 opposite DE: block
+  const rubberStamp = getInvoiceRubberStampSpec(input.kind, input.invoiceStatus);
+  if (rubberStamp) {
+    const cx = 166;
+    const cy = 49.5;
+    const isPaid = rubberStamp.variant === 'paid';
+    const outerW = isPaid ? 38 : 50;
+    const outerH = 14.2;
+    const inset = 1.25;
+    const outerR = 2.6;
+    const innerR = 1.6;
+    const angleDeg = 11;
+    const theta = (-angleDeg * Math.PI) / 180;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+
+    const buildRotatedRoundedPolygon = (w: number, h: number, r: number): Array<[number, number]> => {
+      const hw = w / 2;
+      const hh = h / 2;
+      const cr = Math.min(r, hw * 0.45, hh * 0.45);
+      const localPts: Array<[number, number]> = [];
+      const corners: Array<{ ccx: number; ccy: number; start: number; end: number }> = [
+        { ccx: hw - cr, ccy: -hh + cr, start: -Math.PI / 2, end: 0 },
+        { ccx: hw - cr, ccy: hh - cr, start: 0, end: Math.PI / 2 },
+        { ccx: -hw + cr, ccy: hh - cr, start: Math.PI / 2, end: Math.PI },
+        { ccx: -hw + cr, ccy: -hh + cr, start: Math.PI, end: (3 * Math.PI) / 2 },
+      ];
+      const steps = 6;
+      for (const c of corners) {
+        for (let i = 0; i <= steps; i += 1) {
+          const a = c.start + ((c.end - c.start) * i) / steps;
+          localPts.push([c.ccx + cr * Math.cos(a), c.ccy + cr * Math.sin(a)]);
+        }
+      }
+      return localPts.map(([lx, ly]) => [
+        cx + lx * cosT - ly * sinT,
+        cy + lx * sinT + ly * cosT,
+      ]);
+    };
+
+    const drawPolygon = (pts: Array<[number, number]>, style: 'S' | 'FD' | 'DF') => {
+      if (pts.length < 3) return;
+      const relLines: Array<[number, number]> = [];
+      for (let i = 1; i < pts.length; i += 1) {
+        relLines.push([pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]]);
+      }
+      doc.lines(relLines, pts[0][0], pts[0][1], [1, 1], style, true);
+    };
+
+    doc.saveGraphicsState();
+    try {
+      const GStateCtor = (doc as unknown as { GState?: new (opts: { opacity: number }) => unknown }).GState;
+      const setGStateFn = (doc as unknown as { setGState?: (gs: unknown) => void }).setGState;
+      if (GStateCtor && setGStateFn) {
+        setGStateFn.call(doc, new GStateCtor({ opacity: 0.86 }));
+      }
+    } catch {
+      // Fallback safely if GState is unavailable
+    }
+
+    // Soft translucent ink wash + bold outer stamp frame
+    const [r, g, b] = rubberStamp.rgb;
+    const washR = Math.round(r * 0.05 + 255 * 0.95);
+    const washG = Math.round(g * 0.05 + 255 * 0.95);
+    const washB = Math.round(b * 0.05 + 255 * 0.95);
+    doc.setFillColor(washR, washG, washB);
+    doc.setDrawColor(r, g, b);
+    doc.setLineWidth(0.95);
+    drawPolygon(buildRotatedRoundedPolygon(outerW, outerH, outerR), 'FD');
+
+    // Crisp inner hairline stamp frame
+    doc.setLineWidth(0.35);
+    drawPolygon(
+      buildRotatedRoundedPolygon(outerW - inset * 2, outerH - inset * 2, innerR),
+      'S'
+    );
+
+    // Centered bold stamped label
+    const stampFontSize = isPaid ? 20 : 15;
+    doc.setFont(fonts.headingFamily, fonts.headingExtraBoldStyle);
+    doc.setFontSize(stampFontSize);
+    doc.setTextColor(r, g, b);
+    const capHeightMm = 0.71 * stampFontSize * 0.35278;
+    const textOffset = capHeightMm / 2;
+    const tx = cx - textOffset * sinT;
+    const ty = cy + textOffset * cosT;
+    doc.text(rubberStamp.label, tx, ty, { angle: angleDeg, align: 'center' });
+
+    doc.restoreGraphicsState();
+  }
 
   // --- 3. DE: block (Issuer entity details) ---
   let yLeft = 39;
@@ -1172,6 +1267,7 @@ export async function exportInvoicePdf(
   items: InvoiceItem[],
   ctx: PdfDocContext
 ): Promise<string> {
+  const effectiveStatus = resolveInvoiceStatus(invoice, new Date().toISOString());
   const { doc } = await buildArenaA4Pdf(
     {
       kind: 'invoice',
@@ -1183,6 +1279,7 @@ export async function exportInvoicePdf(
       subtotal: invoice.subtotal,
       total: invoice.total,
       invoiceType: invoice.invoiceType,
+      invoiceStatus: effectiveStatus,
       depositPercentage: invoice.depositPercentage,
       deductedDepositAmount: invoice.deductedDepositAmount,
       showEuroConversion: invoice.showEuroConversion,

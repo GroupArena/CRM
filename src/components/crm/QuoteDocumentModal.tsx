@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ArrowRightCircle, CheckCircle2, Download, Trash2, XCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowRightCircle, CheckCircle2, Download, FileText, Trash2, XCircle } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { QuoteStatusBadge } from '../ui/StatusBadge';
 import { A4DocumentSheet } from './A4DocumentSheet';
@@ -24,6 +25,7 @@ export function QuoteDocumentModal({
 }: QuoteDocumentModalProps) {
   const {
     entities,
+    invoices,
     quoteItems,
     legalSettings,
     companies,
@@ -45,11 +47,14 @@ export function QuoteDocumentModal({
   const items = quoteItems
     .filter((i) => i.quoteId === quote.id)
     .sort((a, b) => a.orderIndex - b.orderIndex);
+  const linkedInvoice = quote.convertedInvoiceId
+    ? invoices.find((inv) => inv.id === quote.convertedInvoiceId)
+    : undefined;
 
   const canConvert =
     canWriteCrm &&
     (quote.status === 'Accepté' || quote.status === 'Envoyé') &&
-    !quote.convertedInvoiceId;
+    !linkedInvoice;
 
   const handleDownloadPdf = async () => {
     const filename = await exportQuotePdf(quote, items, { entity, legal, company, contact });
@@ -61,6 +66,8 @@ export function QuoteDocumentModal({
     try {
       await convertQuoteToInvoice(quote.id);
       onClose();
+    } catch {
+      // Le toast d'erreur est déjà affiché dans convertQuoteToInvoice
     } finally {
       setBusyAction(false);
     }
@@ -78,11 +85,20 @@ export function QuoteDocumentModal({
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <QuoteStatusBadge status={quote.status} />
-            {quote.convertedInvoiceId && (
+            {linkedInvoice ? (
+              <Link
+                to={`/invoices?preview=${linkedInvoice.id}`}
+                onClick={onClose}
+                className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                Facture {linkedInvoice.invoiceNumber}
+              </Link>
+            ) : quote.convertedInvoiceId ? (
               <span className="text-xs font-medium text-emerald-700">
                 Déjà converti en facture
               </span>
-            )}
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -117,7 +133,7 @@ export function QuoteDocumentModal({
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-50"
               >
                 <ArrowRightCircle className="h-3.5 w-3.5" />
-                Convertir en facture
+                {busyAction ? 'Conversion...' : 'Convertir en facture'}
               </button>
             )}
 

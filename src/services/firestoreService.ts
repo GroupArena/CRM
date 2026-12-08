@@ -491,26 +491,29 @@ export async function allocateDocumentNumberFirestore(
   prefix: 'DEV' | 'FAC',
   entityId: string,
   entityCode: string,
-  year: number
+  year: number,
+  minSequence = 0
 ): Promise<string> {
   if (!db) throw new Error('Firestore non initialisé.');
-  const counterId = `${prefix}-${entityCode}-${year}`;
+  const safeCode = (entityCode || 'GRP').replace(/[^a-zA-Z0-9_-]/g, '') || 'GRP';
+  const counterId = `${prefix}-${safeCode}-${year}`;
   const counterRef = doc(db, 'numberingCounters', counterId);
   try {
     return await runTransaction(db, async (tx) => {
       const snap = await tx.get(counterRef);
       const currentSeq = snap.exists() ? Number(snap.data().lastSequence || 0) : 0;
-      const nextSeq = currentSeq + 1;
+      const safeMinSeq = Number.isFinite(minSequence) && minSequence > 0 ? Math.floor(minSequence) : 0;
+      const nextSeq = Math.max(currentSeq, safeMinSeq) + 1;
       tx.set(counterRef, {
         id: counterId,
         prefix,
         entityId,
-        entityCode,
+        entityCode: safeCode,
         year,
         lastSequence: nextSeq,
         updatedAt: serverTimestamp(),
       });
-      return formatDocumentNumber(prefix, entityCode, year, nextSeq);
+      return formatDocumentNumber(prefix, safeCode, year, nextSeq);
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `numberingCounters/${counterId}`);
@@ -518,6 +521,22 @@ export async function allocateDocumentNumberFirestore(
 }
 
 // --- Quotes, Invoices & Payments ---
+export async function markQuoteConvertedDoc(
+  quoteId: string,
+  convertedInvoiceId: string
+): Promise<void> {
+  if (!db) throw new Error('Firestore non initialisé.');
+  try {
+    await updateDoc(doc(db, 'quotes', quoteId), {
+      status: 'Converti en facture',
+      convertedInvoiceId,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `quotes/${quoteId}`);
+  }
+}
+
 export async function saveQuoteWithItems(
   quote: Quote,
   items: QuoteItem[],
@@ -531,6 +550,12 @@ export async function saveQuoteWithItems(
     const cleanQuote: Record<string, unknown> = { ...quote };
     delete cleanQuote.createdAt;
     delete cleanQuote.updatedAt;
+    if (typeof cleanQuote.notes === 'string') {
+      cleanQuote.notes = cleanQuote.notes.slice(0, 3000);
+    }
+    if (typeof cleanQuote.legalMentions === 'string') {
+      cleanQuote.legalMentions = cleanQuote.legalMentions.slice(0, 3000);
+    }
     for (const k of Object.keys(cleanQuote)) {
       if (cleanQuote[k] === undefined) delete cleanQuote[k];
     }
@@ -555,7 +580,17 @@ export async function saveQuoteWithItems(
       }
     }
     for (const item of items) {
-      const cleanItem: Record<string, unknown> = { ...item };
+      const cleanItem: Record<string, unknown> = {
+        ...item,
+        label: (item.label || 'Prestation').trim().slice(0, 200) || 'Prestation',
+        description:
+          typeof item.description === 'string' ? item.description.slice(0, 2000) : undefined,
+        quantity: Math.max(0, Number(item.quantity) || 0),
+        unitPrice: Math.max(0, Number(item.unitPrice) || 0),
+        vatRate: Math.max(0, Number(item.vatRate) || 0),
+        lineTotal: Math.max(0, Number(item.lineTotal) || 0),
+        orderIndex: Math.max(0, Number(item.orderIndex) || 0),
+      };
       for (const k of Object.keys(cleanItem)) {
         if (cleanItem[k] === undefined) delete cleanItem[k];
       }
@@ -584,6 +619,12 @@ export async function saveInvoiceWithItems(
     const cleanInv: Record<string, unknown> = { ...invoice };
     delete cleanInv.createdAt;
     delete cleanInv.updatedAt;
+    if (typeof cleanInv.notes === 'string') {
+      cleanInv.notes = cleanInv.notes.slice(0, 3000);
+    }
+    if (typeof cleanInv.legalMentions === 'string') {
+      cleanInv.legalMentions = cleanInv.legalMentions.slice(0, 3000);
+    }
     for (const k of Object.keys(cleanInv)) {
       if (cleanInv[k] === undefined) delete cleanInv[k];
     }
@@ -608,7 +649,17 @@ export async function saveInvoiceWithItems(
       }
     }
     for (const item of items) {
-      const cleanItem: Record<string, unknown> = { ...item };
+      const cleanItem: Record<string, unknown> = {
+        ...item,
+        label: (item.label || 'Prestation').trim().slice(0, 200) || 'Prestation',
+        description:
+          typeof item.description === 'string' ? item.description.slice(0, 2000) : undefined,
+        quantity: Math.max(0, Number(item.quantity) || 0),
+        unitPrice: Math.max(0, Number(item.unitPrice) || 0),
+        vatRate: Math.max(0, Number(item.vatRate) || 0),
+        lineTotal: Math.max(0, Number(item.lineTotal) || 0),
+        orderIndex: Math.max(0, Number(item.orderIndex) || 0),
+      };
       for (const k of Object.keys(cleanItem)) {
         if (cleanItem[k] === undefined) delete cleanItem[k];
       }

@@ -1515,9 +1515,12 @@ export const DEFAULT_LEGAL_SETTINGS: LegalSetting[] = [
 export const DEFAULT_NUMBERING_COUNTERS: NumberingCounter[] = [
   { id: 'DEV-ABC-2026', prefix: 'DEV', entityId: 'arena-business-center', entityCode: 'ABC', year: 2026, lastSequence: 1, updatedAt: '2026-11-10T10:00:00Z' },
   { id: 'DEV-IMP-2026', prefix: 'DEV', entityId: 'improveo', entityCode: 'IMP', year: 2026, lastSequence: 1, updatedAt: '2026-11-05T10:00:00Z' },
+  { id: 'DEV-ASC-2026', prefix: 'DEV', entityId: 'arena-studio-comm', entityCode: 'ASC', year: 2026, lastSequence: 1, updatedAt: '2026-11-05T10:00:00Z' },
+  { id: 'DEV-MA-2026', prefix: 'DEV', entityId: 'maison-artisanat', entityCode: 'MA', year: 2026, lastSequence: 1, updatedAt: '2026-11-05T10:00:00Z' },
   { id: 'FAC-ABC-2026', prefix: 'FAC', entityId: 'arena-business-center', entityCode: 'ABC', year: 2026, lastSequence: 1, updatedAt: '2026-11-12T10:00:00Z' },
   { id: 'FAC-ASC-2026', prefix: 'FAC', entityId: 'arena-studio-comm', entityCode: 'ASC', year: 2026, lastSequence: 2, updatedAt: '2026-11-12T15:00:00Z' },
   { id: 'FAC-IMP-2026', prefix: 'FAC', entityId: 'improveo', entityCode: 'IMP', year: 2026, lastSequence: 1, updatedAt: '2026-11-02T16:00:00Z' },
+  { id: 'FAC-MA-2026', prefix: 'FAC', entityId: 'maison-artisanat', entityCode: 'MA', year: 2026, lastSequence: 1, updatedAt: '2026-11-02T16:00:00Z' },
 ];
 
 export const DEMO_QUOTES: Quote[] = [

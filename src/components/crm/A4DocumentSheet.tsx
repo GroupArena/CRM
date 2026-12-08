@@ -16,6 +16,7 @@ import type {
   Contact,
   CrmEntity,
   DocumentLineType,
+  InvoiceStatus,
   InvoiceType,
   LegalSetting,
 } from '../../types';
@@ -28,6 +29,7 @@ import {
   formatSignedDocumentAmount,
   getClientFiscalInfo,
   getDocumentAmountInWordsPrefix,
+  getInvoiceRubberStampSpec,
   getInvoiceTotalsDisplaySpec,
   isDiscountLine,
   parseFormattedDescriptionLines,
@@ -77,6 +79,7 @@ export interface A4DocumentData {
   subtotal: number;
   total: number;
   invoiceType?: InvoiceType;
+  invoiceStatus?: InvoiceStatus;
   depositPercentage?: number;
   deductedDepositAmount?: number;
   showEuroConversion?: boolean;
@@ -160,6 +163,7 @@ export function A4DocumentSheet({
   subtotal,
   total,
   invoiceType,
+  invoiceStatus,
   depositPercentage,
   deductedDepositAmount,
   showEuroConversion,
@@ -246,6 +250,7 @@ export function A4DocumentSheet({
     depositPercentage,
     deductedDepositAmount,
   });
+  const rubberStamp = getInvoiceRubberStampSpec(kind, invoiceStatus);
 
   const currencyLabel = currency === 'MGA' ? 'Ariary' : currency;
   const totalWords = formatInvoiceAmountInWords(total, currency);
@@ -471,16 +476,55 @@ export function A4DocumentSheet({
         </div>
       </div>
 
-      {/* DE: Bloc émetteur */}
-      <div className="text-[12px] leading-relaxed text-slate-800 space-y-0.5">
-        <p className="font-bold text-slate-900 uppercase">DE:</p>
-        <p className="font-bold text-slate-900 uppercase">
-          {legal?.legalName || entity?.name || 'ARENA GROUP'}
-        </p>
-        {legal?.address && <p>{legal.address}</p>}
-        {legal?.nif && <p>NIF: {legal.nif}</p>}
-        {legal?.stat && <p>STAT: {legal.stat}</p>}
-        {legal?.rcs && <p>RCS: {legal.rcs}</p>}
+      {/* DE: Bloc émetteur + Tampon officiel Payé / En retard (factures uniquement) */}
+      <div className="flex items-center justify-between gap-6">
+        <div className="text-[12px] leading-relaxed text-slate-800 space-y-0.5 min-w-0 flex-1 max-w-[430px]">
+          <p className="font-bold text-slate-900 uppercase">DE:</p>
+          <p className="font-bold text-slate-900 uppercase">
+            {legal?.legalName || entity?.name || 'ARENA GROUP'}
+          </p>
+          {legal?.address && <p>{legal.address}</p>}
+          {legal?.nif && <p>NIF: {legal.nif}</p>}
+          {legal?.stat && <p>STAT: {legal.stat}</p>}
+          {legal?.rcs && <p>RCS: {legal.rcs}</p>}
+        </div>
+
+        {rubberStamp && (
+          <div className="shrink-0 pr-3 flex items-center justify-end" aria-label={`Tampon ${rubberStamp.label}`}>
+            <div
+              data-testid={`invoice-rubber-stamp-${rubberStamp.variant}`}
+              style={{
+                borderColor: rubberStamp.hex,
+                backgroundColor:
+                  rubberStamp.variant === 'paid'
+                    ? 'rgba(29, 78, 216, 0.045)'
+                    : 'rgba(220, 38, 38, 0.045)',
+                transform: 'rotate(-11deg)',
+              }}
+              className="inline-flex items-center justify-center rounded-[10px] border-[3.5px] p-[3px] opacity-85 select-none pointer-events-none"
+            >
+              <div
+                style={{
+                  borderColor: rubberStamp.hex,
+                  color: rubberStamp.hex,
+                }}
+                className={`rounded-[6px] border-[1.25px] flex items-center justify-center ${
+                  rubberStamp.variant === 'paid' ? 'px-5 py-2' : 'px-4 py-2'
+                }`}
+              >
+                <span
+                  className={`font-display font-extrabold uppercase whitespace-nowrap leading-none ${
+                    rubberStamp.variant === 'paid'
+                      ? 'text-[26px] tracking-[0.18em] pl-[0.18em]'
+                      : 'text-[20px] tracking-[0.12em] pl-[0.12em]'
+                  }`}
+                >
+                  {rubberStamp.label}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Bloc Client + Métadonnées document */}

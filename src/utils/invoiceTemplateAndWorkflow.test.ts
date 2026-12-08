@@ -10,7 +10,9 @@ import {
   canSendInvoiceToClient,
   canValidateInvoices,
   computeEuroConversion,
+  extractMaxSequenceForPrefix,
   getEffectiveInvoiceApprovalStatus,
+  getInvoiceRubberStampSpec,
   isInvoiceApproved,
   isNotificationUnreadByUser,
   isNotificationVisibleToUser,
@@ -591,6 +593,101 @@ test('buildArenaA4Pdf renders quotes and invoices containing Offre early bird di
   assert.match(outBuf.toString('latin1'), /\/Filter\s*\/FlateDecode/);
 });
 
+test('getInvoiceRubberStampSpec maps Payée to blue PAYÉ and En retard to red EN RETARD on invoices only', () => {
+  const paid = getInvoiceRubberStampSpec('invoice', 'Payée');
+  assert.deepEqual(paid, {
+    variant: 'paid',
+    label: 'PAYÉ',
+    hex: '#1D4ED8',
+    rgb: [29, 78, 216],
+  });
 
+  const overdue = getInvoiceRubberStampSpec('invoice', 'En retard');
+  assert.deepEqual(overdue, {
+    variant: 'overdue',
+    label: 'EN RETARD',
+    hex: '#DC2626',
+    rgb: [220, 38, 38],
+  });
 
+  assert.equal(getInvoiceRubberStampSpec('invoice', 'Émise'), null);
+  assert.equal(getInvoiceRubberStampSpec('invoice', 'Payée partiellement'), null);
+  assert.equal(getInvoiceRubberStampSpec('invoice', 'Brouillon'), null);
+  assert.equal(getInvoiceRubberStampSpec('invoice', 'Annulée'), null);
+  assert.equal(getInvoiceRubberStampSpec('quote', 'Payée'), null);
+  assert.equal(getInvoiceRubberStampSpec('quote', 'En retard'), null);
+});
 
+test('extractMaxSequenceForPrefix finds highest existing sequence for Firebase counter safety', () => {
+  const seq = extractMaxSequenceForPrefix(
+    ['FAC-MA-2026-0001', 'FAC-MA-2026-0004', 'FAC-ABC-2026-0012', 'FAC-MA-2025-0099'],
+    'FAC',
+    'MA',
+    2026
+  );
+  assert.equal(seq, 4);
+  assert.equal(extractMaxSequenceForPrefix([], 'FAC', 'MA', 2026), 0);
+});
+
+test('buildArenaA4Pdf draws PAYÉ and EN RETARD rubber stamps cleanly without inflating PDF size', async () => {
+  const { buildArenaA4Pdf } = await import('./pdfExport');
+  const ctx = {
+    entity: {
+      id: 'arena-business-center',
+      name: 'Arena Business Center',
+      slug: 'arena-business-center',
+      description: 'Domiciliation & Bureaux',
+      color: '#19283E',
+      active: true,
+      createdAt: '2026-01-01',
+      updatedAt: '2026-01-01',
+    },
+    legal: {
+      id: 'leg-abc',
+      entityId: 'arena-business-center',
+      entityCode: 'ABC',
+      legalName: 'ARENA BUSINESS CENTER SARL',
+      nif: '1234567890',
+      stat: '9876543210',
+      rcs: '2026B001',
+      address: 'Antananarivo 101',
+      phone: '+261 34 00 000 00',
+      email: 'contact@abc.test',
+      paymentTerms: 'Paiement à réception.',
+      defaultLegalMentions: 'TVA non applicable',
+      bankAccountHolder: 'ARENA BUSINESS CENTER SARL',
+      bankName: 'BNI Madagascar',
+      iban: 'MG460000500001',
+      bic: 'BNIMGXXX',
+      updatedAt: '2026-01-01',
+    },
+  };
+
+  for (const status of ['Payée', 'En retard'] as const) {
+    const pdfRes = await buildArenaA4Pdf(
+      {
+        kind: 'invoice',
+        documentNumber: status === 'Payée' ? 'FAC-ABC-2026-0101' : 'FAC-ABC-2026-0102',
+        entityId: 'arena-business-center',
+        issueDate: '2026-11-01',
+        secondaryDate: '2026-11-15',
+        currency: 'MGA',
+        subtotal: 1500000,
+        total: 1500000,
+        invoiceStatus: status,
+        items: [
+          {
+            label: 'Domiciliation annuelle',
+            quantity: 1,
+            unitPrice: 1500000,
+            lineTotal: 1500000,
+          },
+        ],
+      },
+      ctx
+    );
+    const outBuf = Buffer.from(pdfRes.doc.output('arraybuffer'));
+    assert.ok(outBuf.byteLength > 5000);
+    assert.ok(outBuf.byteLength < 250_000, `Expected compact PDF < 250KB, got ${outBuf.byteLength}`);
+  }
+});

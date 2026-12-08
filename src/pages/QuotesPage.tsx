@@ -54,6 +54,7 @@ export function QuotesPage() {
   const [previewQuoteId, setPreviewQuoteId] = useState<string | null>(null);
   const [confirmDeleteQuote, setConfirmDeleteQuote] = useState<Quote | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [convertingQuoteId, setConvertingQuoteId] = useState<string | null>(null);
 
   useEffect(() => {
     const targetPreviewId = searchParams.get('preview');
@@ -119,6 +120,17 @@ export function QuotesPage() {
     const contact = contacts.find((c) => c.id === quote.contactId);
     const filename = await exportQuotePdf(quote, items, { entity, legal, company, contact });
     addToast({ type: 'success', title: 'PDF généré', description: filename });
+  };
+
+  const handleConvertToInvoice = async (quoteId: string) => {
+    setConvertingQuoteId(quoteId);
+    try {
+      await convertQuoteToInvoice(quoteId);
+    } catch {
+      // Le message d'erreur est déjà remonté via toast dans convertQuoteToInvoice
+    } finally {
+      setConvertingQuoteId((prev) => (prev === quoteId ? null : prev));
+    }
   };
 
   return (
@@ -215,8 +227,12 @@ export function QuotesPage() {
                   const contact = contacts.find((c) => c.id === quote.contactId);
                   const company = companies.find((c) => c.id === quote.companyId);
                   const entity = authorizedEntities.find((e) => e.id === quote.entityId);
+                  const linkedInvoice = quote.convertedInvoiceId
+                    ? invoices.find((inv) => inv.id === quote.convertedInvoiceId)
+                    : undefined;
                   const canConvert =
                     quote.status === 'Accepté' || quote.status === 'Envoyé';
+                  const isConverting = convertingQuoteId === quote.id;
 
                   return (
                     <tr key={quote.id} className="hover:bg-slate-50/70">
@@ -306,16 +322,28 @@ export function QuotesPage() {
                             </>
                           )}
 
-                          {canWriteCrm && canConvert && !quote.convertedInvoiceId && (
+                          {canWriteCrm && canConvert && !linkedInvoice && (
                             <button
                               type="button"
-                              onClick={() => convertQuoteToInvoice(quote.id)}
+                              disabled={isConverting}
+                              onClick={() => handleConvertToInvoice(quote.id)}
                               title="Convertir en facture"
-                              className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100 whitespace-nowrap"
+                              className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100 whitespace-nowrap disabled:opacity-60 disabled:cursor-wait"
                             >
                               <ArrowRightCircle className="h-3.5 w-3.5" />
-                              Facturer
+                              {isConverting ? 'Facturation...' : 'Facturer'}
                             </button>
+                          )}
+
+                          {linkedInvoice && (
+                            <Link
+                              to={`/invoices?preview=${linkedInvoice.id}`}
+                              title={`Ouvrir la facture ${linkedInvoice.invoiceNumber}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100 whitespace-nowrap"
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                              Voir facture
+                            </Link>
                           )}
 
                           {canWriteCrm && (

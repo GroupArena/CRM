@@ -120,6 +120,7 @@ import {
   deleteUserDoc,
   ensureUserProfile,
   markNotificationReadDoc,
+  markQuoteConvertedDoc,
   recordPaymentAndUpdateInvoice,
   renameProductCatalogFieldDoc,
   saveActionDoc,
@@ -193,6 +194,7 @@ import {
   computeRemovedLineItemIds,
   DEFAULT_PRODUCT_CATEGORIES,
   DEFAULT_PRODUCT_FOLDERS,
+  extractMaxSequenceForPrefix,
   formatCompanyRecipientName,
   getEntityShortCode,
   getManagedCatalogList,
@@ -2323,14 +2325,16 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     addToast({ type: 'info', title: 'Produit supprimé du catalogue' });
   };
 
+  const convertingQuoteIdsRef = useRef<Set<string>>(new Set());
+
   const allocateNumber = async (prefix: 'DEV' | 'FAC', entityId: string, year: number) => {
     const legal = legalSettings.find((l) => l.entityId === entityId);
     const entityCode = legal?.entityCode || getEntityShortCode(entityId, entities);
+    const existingNums =
+      prefix === 'DEV'
+        ? quotes.map((q) => q.quoteNumber)
+        : invoices.map((i) => i.invoiceNumber);
     if (authMode === 'demo') {
-      const existingNums =
-        prefix === 'DEV'
-          ? quotes.map((q) => q.quoteNumber)
-          : invoices.map((i) => i.invoiceNumber);
       return getNextSequenceNumber(
         numberingCounters,
         existingNums,
@@ -2340,7 +2344,14 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         year
       );
     }
-    const number = await allocateDocumentNumberFirestore(prefix, entityId, entityCode, year);
+    const minSequence = extractMaxSequenceForPrefix(existingNums, prefix, entityCode, year);
+    const number = await allocateDocumentNumberFirestore(
+      prefix,
+      entityId,
+      entityCode,
+      year,
+      minSequence
+    );
     return {
       number,
       nextCounter: {
@@ -2349,7 +2360,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         entityId,
         entityCode,
         year,
-        lastSequence: 1,
+        lastSequence: Math.max(1, minSequence + 1),
         updatedAt: new Date().toISOString(),
       },
     };
@@ -2571,7 +2582,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       depositPercentage: payload.depositPercentage,
       deductedDepositAmount: payload.deductedDepositAmount,
     });
-    const invoiceId = `inv-${Date.now()}`;
+    const invoiceId = `inv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const hasDeductedDeposit =
       (totals.invoiceType === 'balance' || totals.invoiceType === 'standard') &&
       Boolean(payload.deductedDepositInvoiceId) &&
@@ -2623,7 +2634,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     };
 
     const items: InvoiceItem[] = totals.lines.map((l, idx) => ({
-      id: `ii-${Date.now()}-${idx}`,
+      id: `ii-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 4)}`,
       invoiceId,
       entityId: payload.entityId,
       productId: l.productId,
@@ -2990,62 +3001,115 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
 
   const convertQuoteToInvoice = async (quoteId: string): Promise<Invoice | null> => {
     const quote = quotes.find((q) => q.id === quoteId);
-    if (!quote) return null;
-    const items = quoteItems.filter((qi) => qi.quoteId === quoteId);
-    const today = new Date().toISOString().slice(0, 10);
-    const dueDate = addDaysToDateIso(today, 30);
-
-    const createdInvoice = await createInvoice({
-      entityId: quote.entityId,
-      contactId: quote.contactId,
-      companyId: quote.companyId,
-      quoteId: quote.id,
-      issueDate: today,
-      dueDate,
-      currency: quote.currency,
-      showEuroConversion: quote.showEuroConversion,
-      euroExchangeRate: quote.euroExchangeRate,
-      euroBankName: quote.euroBankName,
-      euroRateDate: quote.euroRateDate,
-      notes: quote.notes || `Facture issue du devis ${quote.quoteNumber}.`,
-      legalMentions: quote.legalMentions,
-      status: 'Émise',
-      lines: items.map((i, idx) => ({
-        id: `ii-conv-${Date.now()}-${idx}`,
-        productId: i.productId,
-        lineType: i.lineType,
-        discountPercentage: i.discountPercentage,
-        label: i.label,
-        description: i.description,
-        quantity: i.quantity,
-        unitPrice: i.unitPrice,
-        vatRate: i.vatRate,
-        orderIndex: i.orderIndex,
-      })),
-    });
-
-    const updatedQuote: Quote = {
-      ...quote,
-      status: 'Converti en facture',
-      convertedInvoiceId: createdInvoice.id,
-      updatedAt: new Date().toISOString(),
-    };
-
-    if (authMode === 'demo') {
-      persistDemoState((prev) => ({
-        ...prev,
-        quotes: prev.quotes.map((q) => (q.id === updatedQuote.id ? updatedQuote : q)),
-      }));
-    } else {
-      await saveQuoteWithItems(updatedQuote, items, false);
+    if (!quote) {
+      addToast({
+        type: 'error',
+        title: 'Devis introuvable',
+        description: 'Impossible de retrouver le devis sélectionné.',
+      });
+      return null;
     }
 
-    addToast({
-      type: 'success',
-      title: 'Devis converti en facture',
-      description: `${quote.quoteNumber} → ${createdInvoice.invoiceNumber}`,
-    });
-    return createdInvoice;
+    if (quote.convertedInvoiceId) {
+      const existingInvoice = invoices.find((inv) => inv.id === quote.convertedInvoiceId);
+      if (existingInvoice) {
+        addToast({
+          type: 'info',
+          title: 'Devis déjà facturé',
+          description: `Facture associée : ${existingInvoice.invoiceNumber}`,
+        });
+        return existingInvoice;
+      }
+    }
+
+    if (!quote.entityId || !quote.contactId) {
+      addToast({
+        type: 'error',
+        title: 'Conversion impossible',
+        description: "Ce devis ne contient pas d'entité émettrice ou de contact facturé valide.",
+      });
+      throw new Error("Devis incomplet : entité ou contact manquant.");
+    }
+
+    if (convertingQuoteIdsRef.current.has(quoteId)) {
+      return null;
+    }
+    convertingQuoteIdsRef.current.add(quoteId);
+
+    try {
+      const items = quoteItems
+        .filter((qi) => qi.quoteId === quoteId)
+        .sort((a, b) => a.orderIndex - b.orderIndex);
+      const today = new Date().toISOString().slice(0, 10);
+      const dueDate = addDaysToDateIso(today, 30);
+
+      const createdInvoice = await createInvoice({
+        entityId: quote.entityId,
+        contactId: quote.contactId,
+        companyId: quote.companyId,
+        quoteId: quote.id,
+        issueDate: today,
+        dueDate,
+        currency: quote.currency,
+        showEuroConversion: quote.showEuroConversion,
+        euroExchangeRate: quote.euroExchangeRate,
+        euroBankName: quote.euroBankName,
+        euroRateDate: quote.euroRateDate,
+        notes: quote.notes || `Facture issue du devis ${quote.quoteNumber}.`,
+        legalMentions: quote.legalMentions,
+        status: 'Émise',
+        lines: items.map((i, idx) => ({
+          id: `ii-conv-${Date.now()}-${idx}`,
+          productId: i.productId,
+          lineType: i.lineType,
+          discountPercentage: i.discountPercentage,
+          label: i.label,
+          description: i.description,
+          quantity: i.quantity,
+          unitPrice: i.unitPrice,
+          vatRate: i.vatRate,
+          orderIndex: i.orderIndex ?? idx,
+        })),
+      });
+
+      const updatedQuote: Quote = {
+        ...quote,
+        status: 'Converti en facture',
+        convertedInvoiceId: createdInvoice.id,
+        updatedAt: new Date().toISOString(),
+      };
+
+      if (authMode === 'demo') {
+        persistDemoState((prev) => ({
+          ...prev,
+          quotes: prev.quotes.map((q) => (q.id === updatedQuote.id ? updatedQuote : q)),
+        }));
+      } else {
+        await markQuoteConvertedDoc(quote.id, createdInvoice.id);
+      }
+
+      addToast({
+        type: 'success',
+        title: 'Devis converti en facture',
+        description: `${quote.quoteNumber} → ${createdInvoice.invoiceNumber}`,
+      });
+      return createdInvoice;
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Une erreur est survenue lors de la conversion du devis en facture.';
+      addToast({
+        type: 'error',
+        title: 'Conversion en facture impossible',
+        description: message.includes('permission') || message.includes('PERMISSION_DENIED')
+          ? 'Droits Firestore insuffisants ou règle de sécurité bloquante lors de la création de la facture.'
+          : message,
+      });
+      throw error;
+    } finally {
+      convertingQuoteIdsRef.current.delete(quoteId);
+    }
   };
 
   const recordPayment = async (payload: PaymentInputPayload): Promise<Payment | null> => {

@@ -29,6 +29,7 @@ import {
   requiresSuperAdminValidation,
   resolveClientSelectionOnCompanyChange,
   resolveClientSelectionOnContactChange,
+  resolveInvoiceStatus,
   resolveProductUnitPrice,
   type LineInput,
 } from '../../utils/billingLogic';
@@ -551,6 +552,14 @@ export function InvoiceFormModal({
             subtotal={totals.subtotal}
             total={totals.total}
             invoiceType={invoiceType}
+            invoiceStatus={
+              initialInvoice
+                ? resolveInvoiceStatus(
+                    { ...initialInvoice, status, dueDate, total: totals.total },
+                    new Date().toISOString()
+                  )
+                : undefined
+            }
             depositPercentage={totals.depositPercentage}
             deductedDepositAmount={totals.deductedDepositAmount}
             showEuroConversion={showEuroConversion}

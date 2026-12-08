@@ -252,6 +252,7 @@ export function InvoiceDocumentModal({
           subtotal={invoice.subtotal}
           total={invoice.total}
           invoiceType={invoice.invoiceType}
+          invoiceStatus={effectiveStatus}
           depositPercentage={resolvedDepositPercentage}
           deductedDepositAmount={invoice.deductedDepositAmount}
           showEuroConversion={invoice.showEuroConversion}

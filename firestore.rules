@@ -446,7 +446,7 @@ service cloud.firestore {
         && (!('lineType' in data) || data.lineType in ['item', 'discount'])
         && (!('discountPercentage' in data) || (data.discountPercentage is number && data.discountPercentage >= 0 && data.discountPercentage <= 100))
         && isValidString(data.label, 1, 200)
-        && (!('description' in data) || isValidString(data.description, 0, 1000))
+        && (!('description' in data) || isValidString(data.description, 0, 2000))
         && data.quantity is number && data.quantity >= 0
         && data.unitPrice is number && data.unitPrice >= 0
         && data.vatRate is number && data.vatRate >= 0
@@ -519,7 +519,7 @@ service cloud.firestore {
         && (!('lineType' in data) || data.lineType in ['item', 'discount'])
         && (!('discountPercentage' in data) || (data.discountPercentage is number && data.discountPercentage >= 0 && data.discountPercentage <= 100))
         && isValidString(data.label, 1, 200)
-        && (!('description' in data) || isValidString(data.description, 0, 1000))
+        && (!('description' in data) || isValidString(data.description, 0, 2000))
         && data.quantity is number && data.quantity >= 0
         && data.unitPrice is number && data.unitPrice >= 0
         && data.vatRate is number && data.vatRate >= 0
@@ -1161,7 +1161,7 @@ service cloud.firestore {
     }
 
     match /numberingCounters/{counterId} {
-      allow get: if isActiveUser() && isValidId(counterId) && hasEntityAccess(existing().entityId);
+      allow get: if isActiveUser() && isValidId(counterId) && (resource == null || hasEntityAccess(existing().entityId));
       allow list: if isActiveUser() && (resource.data.entityId in userEntityIds() || isSuperAdmin());
       allow create: if canWriteCrmData() && isValidId(counterId) && isValidNumberingCounter(incoming())
         && incoming().id == counterId && incoming().updatedAt == request.time

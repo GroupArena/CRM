@@ -97,6 +97,25 @@ export function getNextSequenceNumber(
   };
 }
 
+export function extractMaxSequenceForPrefix(
+  existingNumbers: string[],
+  prefix: 'DEV' | 'FAC',
+  entityCode: string,
+  year: number
+): number {
+  const matchingPrefix = `${prefix}-${entityCode}-${year}-`;
+  let maxSeq = 0;
+  for (const num of existingNumbers) {
+    if (num && num.startsWith(matchingPrefix)) {
+      const parsed = Number.parseInt(num.slice(matchingPrefix.length), 10);
+      if (!Number.isNaN(parsed) && parsed > maxSeq) {
+        maxSeq = parsed;
+      }
+    }
+  }
+  return maxSeq;
+}
+
 // --- Normalisation & Anti-doublon ---
 export function normalizeText(value: string | undefined): string {
   return (value ?? '')
@@ -1932,5 +1951,37 @@ export function applyInvoiceDeletionToState(params: {
     plan,
   };
 }
+
+export interface InvoiceRubberStampSpec {
+  variant: 'paid' | 'overdue';
+  label: 'PAYÉ' | 'EN RETARD';
+  hex: string;
+  rgb: [number, number, number];
+}
+
+export function getInvoiceRubberStampSpec(
+  kind: 'invoice' | 'quote',
+  invoiceStatus?: InvoiceStatus | null
+): InvoiceRubberStampSpec | null {
+  if (kind !== 'invoice' || !invoiceStatus) return null;
+  if (invoiceStatus === 'Payée') {
+    return {
+      variant: 'paid',
+      label: 'PAYÉ',
+      hex: '#1D4ED8',
+      rgb: [29, 78, 216],
+    };
+  }
+  if (invoiceStatus === 'En retard') {
+    return {
+      variant: 'overdue',
+      label: 'EN RETARD',
+      hex: '#DC2626',
+      rgb: [220, 38, 38],
+    };
+  }
+  return null;
+}
+
 
 
