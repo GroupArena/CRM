@@ -80,7 +80,9 @@ import {
   DEFAULT_TAGS,
 } from './seedData';
 import {
+  buildInvoiceWriteDiagnosticFingerprint,
   diagnoseInvoiceWritePayloadsForRules,
+  diagnoseQuoteDocForFullQuoteRule,
   formatDocumentNumber,
   sanitizeCounterEntityCode,
   sanitizeInvoiceForWrite,
@@ -700,24 +702,27 @@ export async function saveInvoiceWithItems(
               })
             : Promise.resolve(null),
         ]);
+        const userDocData = userSnap
+          ? userSnap.exists()
+            ? (userSnap.data() as Record<string, unknown>)
+            : null
+          : undefined;
+        const quoteDocData = quoteSnap
+          ? quoteSnap.exists()
+            ? (quoteSnap.data() as Record<string, unknown>)
+            : null
+          : undefined;
+
         const diag = diagnoseInvoiceWritePayloadsForRules({
           invoice: cleanInv,
           items: cleanItems,
           isNew,
           authUid: fbUid,
           emailVerified: auth?.currentUser?.emailVerified,
-          userDoc: userSnap
-            ? userSnap.exists()
-              ? (userSnap.data() as Record<string, unknown>)
-              : null
-            : undefined,
+          userDoc: userDocData,
           userReadError,
           convertQuoteId,
-          quoteDoc: quoteSnap
-            ? quoteSnap.exists()
-              ? (quoteSnap.data() as Record<string, unknown>)
-              : null
-            : undefined,
+          quoteDoc: quoteDocData,
           quoteReadError,
         });
         if (diag.failingPath) targetPath = diag.failingPath;
@@ -727,7 +732,52 @@ export async function saveInvoiceWithItems(
         if (diag.reasons.length > 0) {
           detail = diag.reasons.join(' ');
         } else {
-          detail = `Les données locales respectent le schéma attendu. Base Firebase ciblée : ${activeFirebaseTarget.projectId} / ${activeFirebaseTarget.databaseId} (source : ${activeFirebaseTarget.configSource}) — vérifiez que firestore.rules est bien déployé sur cette base.`;
+          let quoteProbeResult: string | undefined;
+          if (
+            convertQuoteId &&
+            quoteDocData &&
+            typeof quoteDocData.status === 'string' &&
+            ['Brouillon', 'Envoyé', 'Accepté', 'Refusé', 'Expiré', 'Converti en facture'].includes(
+              quoteDocData.status
+            )
+          ) {
+            try {
+              await updateDoc(doc(db, 'quotes', convertQuoteId), {
+                status: quoteDocData.status,
+                updatedAt: serverTimestamp(),
+              });
+              quoteProbeResult = 'ok';
+            } catch (probeErr) {
+              const probeMsg = probeErr instanceof Error ? probeErr.message : String(probeErr);
+              quoteProbeResult = `refusé (${probeMsg})`;
+              targetPath = `quotes/${convertQuoteId}`;
+              targetOp = OperationType.UPDATE;
+            }
+          }
+
+          const fingerprint = buildInvoiceWriteDiagnosticFingerprint({
+            invoice: cleanInv,
+            items: cleanItems,
+            userDoc: userDocData,
+            quoteDoc: quoteDocData,
+            quoteProbeResult,
+          });
+
+          if (quoteProbeResult && quoteProbeResult.startsWith('refusé')) {
+            const fullQuoteIssues = quoteDocData
+              ? diagnoseQuoteDocForFullQuoteRule(quoteDocData)
+              : [];
+            const legacyHint =
+              fullQuoteIssues.length > 0
+                ? ` Anomalies schéma complet du devis : ${fullQuoteIssues.join(', ')}.`
+                : '';
+            detail = `La mise à jour du devis quotes/${convertQuoteId} a été refusée par Firestore.${legacyHint} Base : ${activeFirebaseTarget.projectId} / ${activeFirebaseTarget.databaseId} (${activeFirebaseTarget.configSource}). [${fingerprint}]`;
+          } else {
+            const scopeNote = quoteProbeResult === 'ok'
+              ? 'La mise à jour du devis seul est autorisée ; le blocage vient de invoices ou invoiceItems.'
+              : 'Les données locales respectent le schéma attendu.';
+            detail = `${scopeNote} Base : ${activeFirebaseTarget.projectId} / ${activeFirebaseTarget.databaseId} (${activeFirebaseTarget.configSource}). [${fingerprint}]`;
+          }
         }
       } catch {
         // Diagnostic non bloquant

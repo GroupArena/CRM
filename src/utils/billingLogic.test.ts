@@ -9,6 +9,7 @@ import {
   buildDocumentLineFromProduct,
   buildInvoiceDeletionPlan,
   buildQuoteDeletionPlan,
+  buildInvoiceWriteDiagnosticFingerprint,
   buildUnifiedClientHistory,
   canDeleteInvoices,
   canDeleteQuotes,
@@ -24,6 +25,7 @@ import {
   DEFAULT_PRODUCT_CATEGORIES,
   DEFAULT_PRODUCT_FOLDERS,
   diagnoseInvoiceWritePayloadsForRules,
+  diagnoseQuoteDocForFullQuoteRule,
   EARLY_BIRD_DEFAULT_LABEL,
   findDuplicateCompanies,
   findDuplicateContacts,
@@ -1968,5 +1970,33 @@ test('diagnoseInvoiceWritePayloadsForRules identifies legacy quote field gaps, s
     quoteDoc: { id: 'quote-ok', entityId: 'arena-business-center', status: 'Accepté' },
   });
   assert.equal(okDiag.reasons.length, 0);
+
+  const extraKeyDiag = diagnoseInvoiceWritePayloadsForRules({
+    invoice: { ...cleanInv, unexpectedKey: true },
+    items: cleanItems,
+    isNew: true,
+    authUid: 'uid-admin',
+    emailVerified: true,
+    userDoc: { role: 'super_admin', active: true, entityIds: ['arena-business-center'] },
+  });
+  assert.equal(extraKeyDiag.failingPath, 'invoices/inv-1');
+  assert.match(extraKeyDiag.reasons[0] ?? '', /non autorisé/i);
+
+  const fullQuoteIssues = diagnoseQuoteDocForFullQuoteRule({
+    id: 'quote-legacy',
+    entityId: 'arena-business-center',
+    status: 'Accepté',
+  });
+  assert.ok(fullQuoteIssues.some((msg) => msg.includes('createdByUid')));
+
+  const fp = buildInvoiceWriteDiagnosticFingerprint({
+    invoice: cleanInv,
+    items: cleanItems,
+    userDoc: { role: 'super_admin', active: true, entityIds: ['arena-business-center'] },
+    quoteDoc: { id: 'quote-ok', entityId: 'arena-business-center', status: 'Accepté' },
+    quoteProbeResult: 'ok',
+  });
+  assert.match(fp, /rôle=super_admin/);
+  assert.match(fp, /testDevisUpdate=ok/);
 });
 

@@ -641,9 +641,12 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
   const addToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev, { ...toast, id }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4500);
+    setTimeout(
+      () => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      },
+      toast.type === 'error' ? 15000 : 4500
+    );
   }, []);
 
   const dismissToast = useCallback((id: string) => {

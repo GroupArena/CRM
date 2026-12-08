@@ -2260,6 +2260,7 @@ export function sanitizeNotificationForWrite(
 }
 
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const SAFE_HTTP_URL_RE = /^https?:\/\/[^\s<>"]+$/i;
 const ALLOWED_INVOICE_STATUSES = [
   'Brouillon',
   'Émise',
@@ -2278,6 +2279,173 @@ const ALLOWED_QUOTE_STATUSES = [
   'Expiré',
   'Converti en facture',
 ];
+const INVOICE_REQUIRED_CLIENT_KEYS = [
+  'id',
+  'entityId',
+  'contactId',
+  'invoiceNumber',
+  'status',
+  'issueDate',
+  'dueDate',
+  'currency',
+  'subtotal',
+  'vatAmount',
+  'total',
+  'paidAmount',
+  'remainingAmount',
+  'createdByUid',
+];
+const INVOICE_ALLOWED_KEYS = new Set([
+  'id',
+  'entityId',
+  'contactId',
+  'companyId',
+  'quoteId',
+  'invoiceNumber',
+  'invoiceType',
+  'depositPercentage',
+  'deductedDepositInvoiceId',
+  'deductedDepositAmount',
+  'status',
+  'approvalStatus',
+  'submittedForApprovalAt',
+  'submittedByUid',
+  'submittedByName',
+  'approvedByUid',
+  'approvedByName',
+  'approvedAt',
+  'rejectedByUid',
+  'rejectedByName',
+  'rejectedAt',
+  'rejectedReason',
+  'showEuroConversion',
+  'euroExchangeRate',
+  'euroBankName',
+  'euroRateDate',
+  'issueDate',
+  'dueDate',
+  'currency',
+  'subtotal',
+  'vatAmount',
+  'total',
+  'paidAmount',
+  'remainingAmount',
+  'legalMentions',
+  'notes',
+  'createdByUid',
+  'pdfUrl',
+  'createdAt',
+  'updatedAt',
+]);
+const INVOICE_ITEM_REQUIRED_KEYS = [
+  'id',
+  'invoiceId',
+  'entityId',
+  'label',
+  'quantity',
+  'unitPrice',
+  'vatRate',
+  'lineTotal',
+  'orderIndex',
+];
+const INVOICE_ITEM_ALLOWED_KEYS = new Set([
+  'id',
+  'invoiceId',
+  'entityId',
+  'productId',
+  'lineType',
+  'discountPercentage',
+  'label',
+  'description',
+  'quantity',
+  'unitPrice',
+  'vatRate',
+  'lineTotal',
+  'orderIndex',
+]);
+
+function checkOptionalStringField(
+  record: Record<string, unknown>,
+  key: string,
+  minLen: number,
+  maxLen: number
+): string | null {
+  if (!(key in record)) return null;
+  const val = record[key];
+  if (typeof val !== 'string') return `${key} n'est pas une chaîne (${typeof val}).`;
+  if (val.length < minLen || val.length > maxLen) {
+    return `${key} longueur invalide (${val.length}, attendu ${minLen}..${maxLen}).`;
+  }
+  return null;
+}
+
+export function diagnoseQuoteDocForFullQuoteRule(
+  quoteDoc: Record<string, unknown>
+): string[] {
+  const issues: string[] = [];
+  const required = [
+    'id',
+    'entityId',
+    'contactId',
+    'quoteNumber',
+    'status',
+    'issueDate',
+    'validUntil',
+    'currency',
+    'subtotal',
+    'vatAmount',
+    'total',
+    'createdByUid',
+    'createdAt',
+    'updatedAt',
+  ];
+  const allowed = new Set([
+    ...required,
+    'companyId',
+    'opportunityId',
+    'notes',
+    'legalMentions',
+    'showEuroConversion',
+    'euroExchangeRate',
+    'euroBankName',
+    'euroRateDate',
+    'pdfUrl',
+    'acceptedAt',
+    'refusedAt',
+    'convertedInvoiceId',
+  ]);
+  for (const req of required) {
+    if (!(req in quoteDoc)) issues.push(`champ requis « ${req} » absent`);
+  }
+  for (const key of Object.keys(quoteDoc)) {
+    if (!allowed.has(key)) issues.push(`champ non autorisé « ${key} »`);
+  }
+  if ('id' in quoteDoc && !VALID_ID_RE.test(String(quoteDoc.id ?? ''))) {
+    issues.push('id invalide');
+  }
+  if ('entityId' in quoteDoc && !VALID_ID_RE.test(String(quoteDoc.entityId ?? ''))) {
+    issues.push('entityId invalide');
+  }
+  if ('createdByUid' in quoteDoc && !VALID_ID_RE.test(String(quoteDoc.createdByUid ?? ''))) {
+    issues.push('createdByUid invalide');
+  }
+  if ('contactId' in quoteDoc && !String(quoteDoc.contactId ?? '').trim()) {
+    issues.push('contactId vide');
+  }
+  if ('pdfUrl' in quoteDoc) {
+    const pdf = quoteDoc.pdfUrl;
+    if (typeof pdf !== 'string' || (pdf.length > 0 && !SAFE_HTTP_URL_RE.test(pdf)) || pdf.length > 500) {
+      issues.push('pdfUrl invalide');
+    }
+  }
+  if ('euroExchangeRate' in quoteDoc) {
+    const r = quoteDoc.euroExchangeRate;
+    if (typeof r !== 'number' || !Number.isFinite(r) || r <= 0) {
+      issues.push('euroExchangeRate invalide');
+    }
+  }
+  return issues;
+}
 
 export interface InvoiceBatchRuleDiagnosis {
   failingPath?: string;
@@ -2362,6 +2530,17 @@ export function diagnoseInvoiceWritePayloadsForRules(params: {
     failingOperation = failingOperation ?? invOp;
   };
 
+  for (const reqKey of INVOICE_REQUIRED_CLIENT_KEYS) {
+    if (!(reqKey in invoice)) {
+      markInvFailure(`Champ facture requis manquant (« ${reqKey} »).`);
+    }
+  }
+  for (const key of Object.keys(invoice)) {
+    if (!INVOICE_ALLOWED_KEYS.has(key)) {
+      markInvFailure(`Champ facture non autorisé par les règles (« ${key} »).`);
+    }
+  }
+
   if (!VALID_ID_RE.test(invId)) {
     markInvFailure(`ID facture invalide (${invId}).`);
   }
@@ -2376,6 +2555,37 @@ export function diagnoseInvoiceWritePayloadsForRules(params: {
   }
   if (!VALID_ID_RE.test(invCreatedBy)) {
     markInvFailure(`createdByUid facture invalide (${invCreatedBy}).`);
+  }
+
+  for (const [optKey, minLen, maxLen] of [
+    ['companyId', 0, 128],
+    ['quoteId', 0, 128],
+    ['deductedDepositInvoiceId', 0, 128],
+    ['submittedForApprovalAt', 0, 40],
+    ['submittedByUid', 0, 128],
+    ['submittedByName', 0, 120],
+    ['approvedByUid', 0, 128],
+    ['approvedByName', 0, 120],
+    ['approvedAt', 0, 40],
+    ['rejectedByUid', 0, 128],
+    ['rejectedByName', 0, 120],
+    ['rejectedAt', 0, 40],
+    ['rejectedReason', 0, 500],
+    ['euroBankName', 0, 120],
+    ['euroRateDate', 0, 40],
+  ] as const) {
+    const err = checkOptionalStringField(invoice, optKey, minLen, maxLen);
+    if (err) markInvFailure(`Champ facture ${err}`);
+  }
+
+  if ('showEuroConversion' in invoice && typeof invoice.showEuroConversion !== 'boolean') {
+    markInvFailure(`showEuroConversion invalide (${typeof invoice.showEuroConversion}).`);
+  }
+  if ('deductedDepositAmount' in invoice) {
+    const dep = invoice.deductedDepositAmount;
+    if (typeof dep !== 'number' || !Number.isFinite(dep) || dep < 0) {
+      markInvFailure(`Montant d'acompte déduit invalide (${String(dep)}).`);
+    }
   }
 
   const invNumber = String(invoice.invoiceNumber ?? '');
@@ -2452,6 +2662,17 @@ export function diagnoseInvoiceWritePayloadsForRules(params: {
       failingOperation = failingOperation ?? 'create';
     };
 
+    for (const reqKey of INVOICE_ITEM_REQUIRED_KEYS) {
+      if (!(reqKey in item)) {
+        markItemFailure(`Champ ligne requis manquant (« ${reqKey} » sur ${itemId}).`);
+      }
+    }
+    for (const key of Object.keys(item)) {
+      if (!INVOICE_ITEM_ALLOWED_KEYS.has(key)) {
+        markItemFailure(`Champ ligne non autorisé par les règles (« ${key} » sur ${itemId}).`);
+      }
+    }
+
     if (!VALID_ID_RE.test(itemId)) {
       markItemFailure(`ID ligne facture invalide (${itemId}).`);
     }
@@ -2460,6 +2681,13 @@ export function diagnoseInvoiceWritePayloadsForRules(params: {
     }
     if (!VALID_ID_RE.test(itemEntityId) || itemEntityId !== invEntityId) {
       markItemFailure(`entityId ligne facture invalide (${itemId} → ${itemEntityId}).`);
+    }
+    const prodErr = checkOptionalStringField(item, 'productId', 0, 128);
+    if (prodErr) {
+      markItemFailure(`Champ ligne ${prodErr}`);
+    }
+    if ('lineType' in item && item.lineType !== 'item' && item.lineType !== 'discount') {
+      markItemFailure(`lineType ligne facture invalide (${String(item.lineType)} sur ${itemId}).`);
     }
     if (!itemLabel || itemLabel.length > 200) {
       markItemFailure(`Libellé ligne facture invalide (${itemId}).`);
@@ -2526,4 +2754,37 @@ export function diagnoseInvoiceWritePayloadsForRules(params: {
   }
 
   return { failingPath, failingOperation, reasons };
+}
+
+export function buildInvoiceWriteDiagnosticFingerprint(params: {
+  invoice: Record<string, unknown>;
+  items: Record<string, unknown>[];
+  userDoc?: Record<string, unknown> | null;
+  quoteDoc?: Record<string, unknown> | null;
+  quoteProbeResult?: string;
+}): string {
+  const { invoice, items, userDoc, quoteDoc, quoteProbeResult } = params;
+  const role = userDoc ? String(userDoc.role ?? '?') : 'absent';
+  const active = userDoc ? String(userDoc.active) : '?';
+  const entCount =
+    userDoc && Array.isArray(userDoc.entityIds) ? String(userDoc.entityIds.length) : '?';
+  const approval = String(invoice.approvalStatus ?? 'absent');
+  const invKeys = Object.keys(invoice).sort().join(',');
+  const parts = [
+    `rôle=${role}(active=${active},entités=${entCount})`,
+    `approval=${approval}`,
+    `lignes=${items.length}`,
+    `clésFacture=[${invKeys}]`,
+  ];
+  if (quoteDoc) {
+    const quoteIssues = diagnoseQuoteDocForFullQuoteRule(quoteDoc);
+    parts.push(
+      `devisStatus=${String(quoteDoc.status ?? '?')}`,
+      `devisSchémaComplet=${quoteIssues.length === 0 ? 'ok' : quoteIssues.join(';')}`
+    );
+  }
+  if (quoteProbeResult) {
+    parts.push(`testDevisUpdate=${quoteProbeResult}`);
+  }
+  return parts.join(' | ');
 }
