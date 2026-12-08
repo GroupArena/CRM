@@ -68,6 +68,51 @@ service cloud.firestore {
       return isSuperAdmin() || (isActiveUser() && entityId in userEntityIds());
     }
 
+    function canWriteInvoiceForUser(userData, entityId) {
+      return userData.active == true
+        && userData.role in ['super_admin', 'entity_admin', 'manager', 'sales']
+        && (
+          userData.role == 'super_admin'
+          || ('entityIds' in userData && userData.entityIds is list && entityId in userData.entityIds)
+        );
+    }
+
+    function canCreateInvoiceForUser(userData, entityId, approvalStatus) {
+      return canWriteInvoiceForUser(userData, entityId)
+        && (
+          userData.role in ['super_admin', 'entity_admin', 'manager']
+          || approvalStatus == 'pending_approval'
+        );
+    }
+
+    function canUpdateInvoiceForUser(
+      userData,
+      entityId,
+      existingApproval,
+      incomingData,
+      existingCreatedByUid,
+      affectedKeys
+    ) {
+      return canWriteInvoiceForUser(userData, entityId)
+        && (
+          userData.role == 'super_admin'
+          || (userData.role in ['entity_admin', 'manager'] && incomingData.get('approvalStatus', 'approved') == existingApproval)
+          || (
+            userData.role == 'sales' && (
+              (
+                existingApproval == 'approved'
+                && affectedKeys.hasOnly(['paidAmount', 'remainingAmount', 'status', 'updatedAt'])
+                && incomingData.get('approvalStatus', 'approved') == 'approved'
+              ) || (
+                existingApproval != 'approved'
+                && existingCreatedByUid == request.auth.uid
+                && incomingData.get('approvalStatus', 'pending_approval') == 'pending_approval'
+              )
+            )
+          )
+        );
+    }
+
     function hasSharedEntityAccess(sharedIds) {
       return sharedIds is list && sharedIds.size() > 0 && sharedIds.hasAny(userEntityIds());
     }
@@ -1059,33 +1104,25 @@ service cloud.firestore {
     match /invoices/{invoiceId} {
       allow get: if isActiveUser() && isValidId(invoiceId) && hasEntityAccess(existing().entityId);
       allow list: if isActiveUser() && (resource.data.entityId in userEntityIds() || isSuperAdmin());
-      allow create: if canWriteCrmData() && isValidId(invoiceId) && isValidInvoice(incoming())
+      allow create: if isVerified() && userDocExists() && isValidId(invoiceId) && isValidInvoice(incoming())
         && incoming().id == invoiceId && incoming().createdByUid == request.auth.uid
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
-        && hasEntityAccess(incoming().entityId)
-        && (isManagerOrAbove() || incoming().get('approvalStatus', 'pending_approval') == 'pending_approval');
-      allow update: if canWriteCrmData() && isValidId(invoiceId) && isValidInvoice(incoming())
+        && canCreateInvoiceForUser(
+          currentUserDoc(),
+          incoming().entityId,
+          incoming().get('approvalStatus', 'pending_approval')
+        );
+      allow update: if isVerified() && userDocExists() && isValidId(invoiceId) && isValidInvoice(incoming())
         && incoming().id == existing().id && incoming().entityId == existing().entityId
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
-        && hasEntityAccess(existing().entityId)
-        && (
-          isSuperAdmin() ||
-          (isManagerOrAbove() && incoming().get('approvalStatus', 'approved') == existing().get('approvalStatus', 'approved')) ||
-          (
-            getUserRole() == 'sales' && (
-              (
-                existing().get('approvalStatus', 'approved') == 'approved'
-                && incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'remainingAmount', 'status', 'updatedAt'])
-                && incoming().get('approvalStatus', 'approved') == 'approved'
-              ) ||
-              (
-                existing().get('approvalStatus', 'approved') != 'approved'
-                && existing().createdByUid == request.auth.uid
-                && incoming().get('approvalStatus', 'pending_approval') == 'pending_approval'
-              )
-            )
-          )
+        && canUpdateInvoiceForUser(
+          currentUserDoc(),
+          existing().entityId,
+          existing().get('approvalStatus', 'approved'),
+          incoming(),
+          existing().createdByUid,
+          incoming().diff(existing()).affectedKeys()
         );
       allow delete: if isSuperAdmin() && isValidId(invoiceId);
     }
