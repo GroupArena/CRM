@@ -66,8 +66,10 @@ test('getEntityInvoiceTheme returns distinct Charte Graphique colors for all 4 e
   const asc = getEntityInvoiceTheme('arena-studio-comm');
   const ma = getEntityInvoiceTheme('maison-artisanat');
 
-  assert.equal(abc.primaryHex, '#19283E');
-  assert.equal(abc.secondaryHex, '#C9A125');
+  assert.equal(abc.primaryHex, '#001387');
+  assert.equal(abc.secondaryHex, '#FF0E3B');
+  assert.equal(abc.tableHeaderHex, '#001387');
+  assert.equal(abc.softTintHex, '#E6E9F8');
 
   assert.equal(imp.primaryHex, '#0B4EA2');
   assert.equal(imp.tableHeaderHex, '#0B4EA2');
@@ -689,5 +691,83 @@ test('buildArenaA4Pdf draws PAYÉ and EN RETARD rubber stamps cleanly without in
     const outBuf = Buffer.from(pdfRes.doc.output('arraybuffer'));
     assert.ok(outBuf.byteLength > 5000);
     assert.ok(outBuf.byteLength < 250_000, `Expected compact PDF < 250KB, got ${outBuf.byteLength}`);
+  }
+});
+
+test('PDF rubber stamp centers PAYÉ and EN RETARD along the 11-degree stamp axis with Poppins ExtraBold and tracking', async () => {
+  const { buildArenaA4Pdf } = await import('./pdfExport');
+  const ctx = {
+    entity: {
+      id: 'arena-business-center',
+      name: 'Arena Business Center',
+      slug: 'arena-business-center',
+      description: 'Domiciliation & Bureaux',
+      color: '#001387',
+      active: true,
+      createdAt: '2026-01-01',
+      updatedAt: '2026-01-01',
+    },
+    legal: {
+      id: 'leg-abc',
+      entityId: 'arena-business-center',
+      entityCode: 'ABC',
+      legalName: 'ARENA BUSINESS CENTER SARL',
+      nif: '1234567890',
+      stat: '9876543210',
+      rcs: '2026B001',
+      address: 'Antananarivo 101',
+      phone: '+261 34 00 000 00',
+      email: 'contact@abc.test',
+      paymentTerms: 'Paiement à réception.',
+      defaultLegalMentions: 'TVA non applicable',
+      bankAccountHolder: 'ARENA BUSINESS CENTER SARL',
+      bankName: 'BNI Madagascar',
+      iban: 'MG460000500001',
+      bic: 'BNIMGXXX',
+      updatedAt: '2026-01-01',
+    },
+  };
+
+  for (const [status, expectedFs] of [
+    ['Payée', 20],
+    ['En retard', 15],
+  ] as const) {
+    const res = await buildArenaA4Pdf(
+      {
+        kind: 'invoice',
+        documentNumber: status === 'Payée' ? 'FAC-ABC-2026-0201' : 'FAC-ABC-2026-0202',
+        entityId: 'arena-business-center',
+        issueDate: '2026-11-01',
+        secondaryDate: '2026-11-15',
+        currency: 'MGA',
+        subtotal: 1000000,
+        total: 1000000,
+        invoiceStatus: status,
+        items: [{ label: 'Prestation', quantity: 1, unitPrice: 1000000, lineTotal: 1000000 }],
+      },
+      ctx
+    );
+    // Inspect uncompressed PDF page stream via jsPDF internal pages array
+    const internalPages = res.doc.internal.pages as unknown as Record<number, string[]>;
+    const pageContent = internalPages[1].join('\n');
+    const regex = new RegExp(
+      `(${expectedFs}) Tf[\\s\\S]*?([0-9.]+) Tc\\s*0\\.9816[0-9]* 0\\.1908[0-9]* -0\\.1908[0-9]* 0\\.9816[0-9]* ([0-9.]+) ([0-9.]+) Tm`
+    );
+    const match = pageContent.match(regex);
+    assert.ok(match, `Expected rotated stamp Tm block for ${status}`);
+    const tcPt = Number(match[2]);
+    const txPt = Number(match[3]);
+    const tyPt = Number(match[4]);
+    assert.ok(tcPt > 1.0, `Expected positive tracking Tc for ${status}, got ${tcPt}`);
+
+    // Stamp frame center is (166mm, 49.5mm) => PDF (470.55pt, 701.57pt).
+    // Because the text origin starts at lx = -totalW/2 and ly = +capH/2 along the 11-deg frame,
+    // tyPt MUST be strictly BELOW 701.57pt (lower in PDF Y, so the rotated baseline rises symmetrically through cy).
+    const cyPt = (297 - 49.5) * (72 / 25.4);
+    assert.ok(
+      tyPt < cyPt - 2.0,
+      `Expected stamp baseline origin ty (${tyPt.toFixed(2)}) symmetrically below center (${cyPt.toFixed(2)}) for ${status}`
+    );
+    assert.ok(txPt < 450, `Expected rotated left baseline tx (${txPt.toFixed(2)})`);
   }
 });

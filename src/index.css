@@ -1,9 +1,15 @@
 @import "tailwindcss";
 
+@theme {
+  --font-display: "Poppins", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Montserrat", "Gotham", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Montserrat", "Gotham", ui-sans-serif, system-ui, sans-serif;
+}
+
 :root {
   --font-display: "Poppins", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Gotham", "Montserrat", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Gotham", "Montserrat", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Montserrat", "Gotham", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Montserrat", "Gotham", ui-sans-serif, system-ui, sans-serif;
 
   --arena-blue: #19283E;
   --arena-blue-hover: #223552;
@@ -37,4 +43,53 @@
 
 .arena-gradient-premium {
   background: linear-gradient(125deg, #19283E 0%, #243347 45%, #AD7300 78%, #C9A125 100%);
+}
+
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+@media print {
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body > *:not(.a4-print-portal) {
+    display: none !important;
+  }
+
+  .a4-print-portal {
+    display: block !important;
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    width: auto !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .a4-print-page {
+    width: 210mm !important;
+    height: 296.6mm !important;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    overflow: hidden !important;
+    page-break-after: always;
+    break-after: page;
+  }
+
+  .a4-print-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
 }

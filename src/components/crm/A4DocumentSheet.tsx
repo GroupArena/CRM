@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -153,31 +163,38 @@ function renderFormattedDescLine(
   );
 }
 
-export function A4DocumentSheet({
-  kind,
-  documentNumber,
-  entityId,
-  issueDate,
-  secondaryDate,
-  currency,
-  subtotal,
-  total,
-  invoiceType,
-  invoiceStatus,
-  depositPercentage,
-  deductedDepositAmount,
-  showEuroConversion,
-  euroExchangeRate,
-  euroBankName,
-  euroRateDate,
-  notes,
-  items,
-  entity,
-  legal,
-  company,
-  contact,
-  testId,
-}: A4DocumentData) {
+export interface A4DocumentSheetHandle {
+  print: () => void;
+}
+
+export const A4DocumentSheet = forwardRef<A4DocumentSheetHandle, A4DocumentData>(function A4DocumentSheet(
+  {
+    kind,
+    documentNumber,
+    entityId,
+    issueDate,
+    secondaryDate,
+    currency,
+    subtotal,
+    total,
+    invoiceType,
+    invoiceStatus,
+    depositPercentage,
+    deductedDepositAmount,
+    showEuroConversion,
+    euroExchangeRate,
+    euroBankName,
+    euroRateDate,
+    notes,
+    items,
+    entity,
+    legal,
+    company,
+    contact,
+    testId,
+  },
+  ref
+) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const measureRootRef = useRef<HTMLDivElement | null>(null);
@@ -192,6 +209,7 @@ export function A4DocumentSheet({
   const [viewMode, setViewMode] = useState<A4PreviewViewMode>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [zoomOverride, setZoomOverride] = useState<'fit' | number>('fit');
+  const [isPrinting, setIsPrinting] = useState(false);
 
   const fallbackPlan = useMemo<A4PagePlan[]>(
     () => [
@@ -424,6 +442,41 @@ export function A4DocumentSheet({
     const snapped = Math.round((base + delta) * 20) / 20;
     setZoomOverride(Math.max(0.4, Math.min(1.25, snapped)));
   };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onAfterPrint = () => setIsPrinting(false);
+    window.addEventListener('afterprint', onAfterPrint);
+    return () => {
+      window.removeEventListener('afterprint', onAfterPrint);
+    };
+  }, []);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      print: () => {
+        if (typeof window === 'undefined') return;
+        recomputePagination();
+        flushSync(() => {
+          setIsPrinting(true);
+        });
+        const launchPrint = () => {
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              window.print();
+            });
+          });
+        };
+        if (typeof document !== 'undefined' && document.fonts?.ready) {
+          document.fonts.ready.then(launchPrint).catch(launchPrint);
+        } else {
+          launchPrint();
+        }
+      },
+    }),
+    [recomputePagination]
+  );
 
   const visiblePages =
     viewMode === 'single'
@@ -841,6 +894,15 @@ export function A4DocumentSheet({
     </div>
   );
 
+  const footerIconHex =
+    entityId === 'arena-business-center'
+      ? '#FF0E3B'
+      : entityId === 'maison-artisanat'
+      ? '#C9A125'
+      : entityId === 'improveo' || entityId === 'arena-studio-comm'
+      ? '#FFFFFF'
+      : '#C9A125';
+
   const renderBottomFooterBanner = (pageNumber: number) => {
     const pageLabel = formatPageNumberLabel(pageNumber, totalPages);
     return (
@@ -862,11 +924,11 @@ export function A4DocumentSheet({
         <div className="relative z-10 w-full flex items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-6 min-w-0">
             <span className="inline-flex items-center gap-1.5 font-sans tabular-nums">
-              <Phone className="h-3.5 w-3.5 text-[#C9A125]" />
+              <Phone className="h-3.5 w-3.5" style={{ color: footerIconHex }} />
               {legal?.phone || '—'}
             </span>
             <span className="inline-flex items-center gap-1.5 truncate">
-              <Mail className="h-3.5 w-3.5 text-[#C9A125]" />
+              <Mail className="h-3.5 w-3.5" style={{ color: footerIconHex }} />
               {legal?.email || '—'}
             </span>
           </div>
@@ -1171,6 +1233,66 @@ export function A4DocumentSheet({
           );
         })}
       </div>
+
+      {isPrinting &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="a4-print-portal fixed -left-[99999px] top-0 pointer-events-none opacity-0"
+            aria-hidden="true"
+          >
+            {pages.map((page) => {
+              const tableEndsHere = page.showTotals || page.isLastPage;
+              return (
+                <div
+                  key={`print-${page.pageNumber}`}
+                  style={{
+                    width: `${A4_WIDTH_PX}px`,
+                    height: `${A4_HEIGHT_PX}px`,
+                  }}
+                  className="a4-print-page bg-white text-slate-900 font-sans flex flex-col justify-between overflow-hidden"
+                >
+                  {renderTopBanner()}
+                  <div
+                    className={`flex-1 px-11 pt-4 ${
+                      page.isLastPage ? 'pb-2.5' : 'pb-1.5'
+                    } flex flex-col gap-3.5 min-h-0`}
+                  >
+                    {page.showDocumentHeader && renderDocumentHeader()}
+                    {page.showContinuationHeader && renderContinuationHeader()}
+
+                    {(page.showTableHeader || page.itemSlices.length > 0) && (
+                      <div
+                        className={
+                          tableEndsHere
+                            ? 'border-b border-slate-500'
+                            : 'border-b border-slate-200'
+                        }
+                      >
+                        <table className="w-full border-collapse text-[12px]">
+                          {page.showTableHeader && <thead>{renderTableHeadRow()}</thead>}
+                          <tbody className="divide-y divide-slate-100">
+                            {page.itemSlices.map((slice) =>
+                              renderItemSliceRow(slice, `print-p${page.pageNumber}`)
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {page.showTotals && renderTotalsBlock()}
+                    {page.showWordsAndNotes && renderWordsBlock()}
+                    {page.showBottomConditions && (
+                      <div className="mt-auto">{renderBottomConditionsBlock()}</div>
+                    )}
+                  </div>
+                  {renderBottomFooterBanner(page.pageNumber)}
+                </div>
+              );
+            })}
+          </div>,
+          document.body
+        )}
     </div>
   );
-}
+});

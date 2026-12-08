@@ -1,15 +1,16 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   CheckCircle2,
   Download,
   Lock,
+  Printer,
   Trash2,
   XCircle,
   AlertTriangle,
 } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { InvoiceApprovalBadge, InvoiceStatusBadge } from '../ui/StatusBadge';
-import { A4DocumentSheet } from './A4DocumentSheet';
+import { A4DocumentSheet, type A4DocumentSheetHandle } from './A4DocumentSheet';
 import { useCrm } from '../../context/CrmContext';
 import { useAuth } from '../../hooks/useAuth';
 import type { Invoice } from '../../types';
@@ -51,6 +52,7 @@ export function InvoiceDocumentModal({
   const [rejectMode, setRejectMode] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [busyAction, setBusyAction] = useState(false);
+  const sheetRef = useRef<A4DocumentSheetHandle>(null);
 
   if (!invoice) return null;
 
@@ -180,6 +182,21 @@ export function InvoiceDocumentModal({
 
               <button
                 type="button"
+                onClick={() => sheetRef.current?.print()}
+                disabled={!canSendClient}
+                title={
+                  canSendClient
+                    ? 'Imprimer la facture au format A4'
+                    : 'Validation Super Admin requise avant impression ou envoi client'
+                }
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+              >
+                <Printer className="h-3.5 w-3.5 text-[#19283E]" />
+                Imprimer
+              </button>
+
+              <button
+                type="button"
                 onClick={handleDownloadPdf}
                 disabled={!canSendClient}
                 title={
@@ -242,6 +259,7 @@ export function InvoiceDocumentModal({
 
         {/* Document A4 répliquant Facture - Modele.pdf */}
         <A4DocumentSheet
+          ref={sheetRef}
           kind="invoice"
           testId="invoice-model-preview"
           documentNumber={invoice.invoiceNumber}

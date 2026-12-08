@@ -567,16 +567,24 @@ export async function buildArenaA4Pdf(
       'S'
     );
 
-    // Centered bold stamped label
+    // Centered bold stamped label (rotated local origin without jsPDF unrotated align:center shift)
     const stampFontSize = isPaid ? 20 : 15;
+    const stampCharSpace = (isPaid ? 0.18 : 0.12) * stampFontSize * (25.4 / 72);
     doc.setFont(fonts.headingFamily, fonts.headingExtraBoldStyle);
     doc.setFontSize(stampFontSize);
     doc.setTextColor(r, g, b);
-    const capHeightMm = 0.71 * stampFontSize * 0.35278;
-    const textOffset = capHeightMm / 2;
-    const tx = cx - textOffset * sinT;
-    const ty = cy + textOffset * cosT;
-    doc.text(rubberStamp.label, tx, ty, { angle: angleDeg, align: 'center' });
+    const baseTextW = doc.getTextWidth(rubberStamp.label);
+    const totalTextW =
+      baseTextW + Math.max(0, rubberStamp.label.length - 1) * stampCharSpace;
+    const capHeightMm = 0.709 * stampFontSize * (25.4 / 72);
+    const lx = -totalTextW / 2;
+    const ly = capHeightMm / 2;
+    const tx = cx + lx * cosT - ly * sinT;
+    const ty = cy + lx * sinT + ly * cosT;
+    doc.text(rubberStamp.label, tx, ty, {
+      angle: angleDeg,
+      charSpace: stampCharSpace,
+    });
 
     doc.restoreGraphicsState();
   }

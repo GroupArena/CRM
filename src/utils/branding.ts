@@ -104,7 +104,7 @@ export const BRAND_LOGOS: Record<BrandKey, BrandLogoSpec> = {
   'arena-business-center': {
     id: 'arena-business-center',
     label: 'Arena Business Center',
-    accentColor: '#19283E',
+    accentColor: '#001387',
     lightPath: 'assets/aistudio/Arena_Business_Center_-_Fond_Claire_b733f259.png',
     darkPath: 'assets/aistudio/Arena_Business_Center_-_Fond_Sombre_b9af2fa1.png',
   },
@@ -221,12 +221,22 @@ export function hexToRgb(hex: string): RgbTuple {
   return [25, 40, 62];
 }
 
+const DEFAULT_GROUP_INVOICE_THEME: Omit<
+  InvoiceThemePalette,
+  'primaryRgb' | 'secondaryRgb' | 'tableHeaderRgb' | 'softTintRgb'
+> = {
+  primaryHex: '#19283E',
+  secondaryHex: '#C9A125',
+  tableHeaderHex: '#19283E',
+  softTintHex: '#E1E4EA',
+};
+
 const ENTITY_INVOICE_THEMES: Record<string, Omit<InvoiceThemePalette, 'primaryRgb' | 'secondaryRgb' | 'tableHeaderRgb' | 'softTintRgb'>> = {
   'arena-business-center': {
-    primaryHex: '#19283E',
-    secondaryHex: '#C9A125',
-    tableHeaderHex: '#19283E',
-    softTintHex: '#E1E4EA',
+    primaryHex: '#001387',
+    secondaryHex: '#FF0E3B',
+    tableHeaderHex: '#001387',
+    softTintHex: '#E6E9F8',
   },
   improveo: {
     primaryHex: '#0B4EA2',
@@ -254,7 +264,7 @@ export function getEntityInvoiceTheme(
 ): InvoiceThemePalette {
   const base =
     (entityId && ENTITY_INVOICE_THEMES[entityId]) ||
-    ENTITY_INVOICE_THEMES['arena-business-center'];
+    DEFAULT_GROUP_INVOICE_THEME;
 
   const isCustomHex =
     Boolean(customPrimaryColor) && /^#[0-9A-Fa-f]{6}$/.test(customPrimaryColor ?? '');

@@ -1,9 +1,17 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRightCircle, CheckCircle2, Download, FileText, Trash2, XCircle } from 'lucide-react';
+import {
+  ArrowRightCircle,
+  CheckCircle2,
+  Download,
+  FileText,
+  Printer,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { QuoteStatusBadge } from '../ui/StatusBadge';
-import { A4DocumentSheet } from './A4DocumentSheet';
+import { A4DocumentSheet, type A4DocumentSheetHandle } from './A4DocumentSheet';
 import { useCrm } from '../../context/CrmContext';
 import { useAuth } from '../../hooks/useAuth';
 import type { Quote } from '../../types';
@@ -37,6 +45,7 @@ export function QuoteDocumentModal({
   const { canWriteCrm, user } = useAuth();
   const canDeleteQuote = canDeleteQuotes(user);
   const [busyAction, setBusyAction] = useState(false);
+  const sheetRef = useRef<A4DocumentSheetHandle>(null);
 
   if (!quote) return null;
 
@@ -151,6 +160,16 @@ export function QuoteDocumentModal({
 
             <button
               type="button"
+              onClick={() => sheetRef.current?.print()}
+              title="Imprimer le devis au format A4"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-800 hover:bg-slate-100"
+            >
+              <Printer className="h-3.5 w-3.5 text-[#19283E]" />
+              Imprimer
+            </button>
+
+            <button
+              type="button"
               onClick={handleDownloadPdf}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#19283E] px-3 text-xs font-medium text-white hover:bg-[#223552]"
             >
@@ -161,6 +180,7 @@ export function QuoteDocumentModal({
         </div>
 
         <A4DocumentSheet
+          ref={sheetRef}
           kind="quote"
           testId="quote-model-preview"
           documentNumber={quote.quoteNumber}
