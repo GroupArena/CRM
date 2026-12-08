@@ -223,6 +223,50 @@ test('Quote/Invoice totals and unique entity-year numbering calculate accurately
   );
   assert.equal(nextNum.number, 'DEV-ABC-2026-0003');
   assert.equal(nextNum.nextCounter.lastSequence, 3);
+
+  // Stale counter (e.g. from failed attempts or deleted docs) must be ignored
+  const afterStaleCounter = getNextSequenceNumber(
+    [
+      {
+        id: 'FAC-IMP-2026',
+        prefix: 'FAC',
+        entityId: 'improveo',
+        entityCode: 'IMP',
+        year: 2026,
+        lastSequence: 43,
+        updatedAt: '2026-12-08T10:00:00Z',
+      },
+    ],
+    [' FAC-IMP-2026-0001 '],
+    'FAC',
+    'improveo',
+    'IMP',
+    2026
+  );
+  assert.equal(afterStaleCounter.number, 'FAC-IMP-2026-0002');
+  assert.equal(afterStaleCounter.nextCounter.lastSequence, 2);
+
+  // After deleting all quotes for an entity/year, numbering restarts from 0001
+  const afterDeleteAllQuotes = getNextSequenceNumber(
+    [
+      {
+        id: 'DEV-IMP-2026',
+        prefix: 'DEV',
+        entityId: 'improveo',
+        entityCode: 'IMP',
+        year: 2026,
+        lastSequence: 12,
+        updatedAt: '2026-12-08T10:00:00Z',
+      },
+    ],
+    [],
+    'DEV',
+    'improveo',
+    'IMP',
+    2026
+  );
+  assert.equal(afterDeleteAllQuotes.number, 'DEV-IMP-2026-0001');
+  assert.equal(afterDeleteAllQuotes.nextCounter.lastSequence, 1);
 });
 
 test('Invoice status transitions automatically with payments and due dates', () => {

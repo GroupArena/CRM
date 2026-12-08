@@ -2362,14 +2362,14 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         year
       );
     }
-    const minSequence = extractMaxSequenceForPrefix(existingNums, prefix, entityCode, year);
     const number = await allocateDocumentNumberFirestore(
       prefix,
       entityId,
       entityCode,
       year,
-      minSequence
+      existingNums
     );
+    const allocatedSeq = extractMaxSequenceForPrefix([number], prefix, entityCode, year) || 1;
     return {
       number,
       nextCounter: {
@@ -2378,7 +2378,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         entityId,
         entityCode,
         year,
-        lastSequence: Math.max(1, minSequence + 1),
+        lastSequence: allocatedSeq,
         updatedAt: new Date().toISOString(),
       },
     };

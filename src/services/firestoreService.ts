@@ -6,9 +6,9 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
   query,
-  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -83,6 +83,7 @@ import {
   buildInvoiceWriteDiagnosticFingerprint,
   diagnoseInvoiceWritePayloadsForRules,
   diagnoseQuoteDocForFullQuoteRule,
+  extractMaxSequenceForPrefix,
   formatDocumentNumber,
   sanitizeCounterEntityCode,
   sanitizeInvoiceForWrite,
@@ -506,51 +507,43 @@ export const saveIntegrationDoc = (integration: IntegrationSetting, isNew: boole
 export const saveLegalSettingDoc = (legal: LegalSetting, isNew: boolean) =>
   saveStandardDoc('legalSettings', legal, isNew, false);
 
-// --- Transactional unique document number allocation (DEV / FAC) ---
+// --- Numérotation dynamique basée uniquement sur les devis / factures présents en base ---
 export async function allocateDocumentNumberFirestore(
   prefix: 'DEV' | 'FAC',
   entityId: string,
   entityCode: string,
   year: number,
-  minSequence = 0
+  fallbackExistingNumbers: string[] = []
 ): Promise<string> {
   if (!db) throw new Error('Firestore non initialisé.');
   const safeCode = sanitizeCounterEntityCode(entityCode);
-  const counterId = `${prefix}-${safeCode}-${year}`;
-  const counterRef = doc(db, 'numberingCounters', counterId);
+  const collectionName = prefix === 'DEV' ? 'quotes' : 'invoices';
+  const numberField = prefix === 'DEV' ? 'quoteNumber' : 'invoiceNumber';
+  const docsQuery = query(collection(db, collectionName), where('entityId', '==', entityId));
   try {
-    return await runTransaction(db, async (tx) => {
-      const snap = await tx.get(counterRef);
-      const safeMinSeq = Number.isFinite(minSequence) && minSequence > 0 ? Math.floor(minSequence) : 0;
-      if (snap.exists()) {
-        const existingData = snap.data() as Record<string, unknown>;
-        const currentSeq = Number(existingData.lastSequence || 0);
-        const nextSeq = Math.max(currentSeq, safeMinSeq) + 1;
-        tx.update(counterRef, {
-          lastSequence: nextSeq,
-          updatedAt: serverTimestamp(),
-        });
-        const resolvedCode =
-          typeof existingData.entityCode === 'string' && existingData.entityCode.trim()
-            ? existingData.entityCode.trim()
-            : safeCode;
-        const resolvedYear = Number(existingData.year) || year;
-        return formatDocumentNumber(prefix, resolvedCode, resolvedYear, nextSeq);
+    let existingNumbers: string[];
+    try {
+      const snap = await getDocsFromServer(docsQuery);
+      existingNumbers = snap.docs
+        .map((d) => String(d.data()[numberField] ?? '').trim())
+        .filter(Boolean);
+    } catch (readError) {
+      if (!isFirestoreOfflineError(readError)) {
+        throw readError;
       }
-      const nextSeq = safeMinSeq + 1;
-      tx.set(counterRef, {
-        id: counterId,
-        prefix,
-        entityId,
-        entityCode: safeCode,
-        year,
-        lastSequence: nextSeq,
-        updatedAt: serverTimestamp(),
-      });
-      return formatDocumentNumber(prefix, safeCode, year, nextSeq);
-    });
+      try {
+        const cachedSnap = await getDocs(docsQuery);
+        existingNumbers = cachedSnap.docs
+          .map((d) => String(d.data()[numberField] ?? '').trim())
+          .filter(Boolean);
+      } catch {
+        existingNumbers = fallbackExistingNumbers;
+      }
+    }
+    const maxSeq = extractMaxSequenceForPrefix(existingNumbers, prefix, safeCode, year);
+    return formatDocumentNumber(prefix, safeCode, year, maxSeq + 1);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `numberingCounters/${counterId}`);
+    handleFirestoreError(error, OperationType.LIST, collectionName);
   }
 }
 

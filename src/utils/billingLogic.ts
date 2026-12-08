@@ -61,35 +61,24 @@ export function formatDocumentNumber(
 }
 
 export function getNextSequenceNumber(
-  counters: NumberingCounter[],
+  _counters: NumberingCounter[],
   existingNumbers: string[],
   prefix: 'DEV' | 'FAC',
   entityId: string,
   entityCode: string,
   year: number
 ): { number: string; nextCounter: NumberingCounter } {
-  const counterId = `${prefix}-${entityCode}-${year}`;
-  const currentCounter = counters.find((c) => c.id === counterId);
-  let seq = currentCounter?.lastSequence ?? 0;
-
-  const matchingPrefix = `${prefix}-${entityCode}-${year}-`;
-  for (const num of existingNumbers) {
-    if (num.startsWith(matchingPrefix)) {
-      const parsed = Number.parseInt(num.slice(matchingPrefix.length), 10);
-      if (!Number.isNaN(parsed) && parsed > seq) {
-        seq = parsed;
-      }
-    }
-  }
-
+  const safeCode = sanitizeCounterEntityCode(entityCode);
+  const counterId = `${prefix}-${safeCode}-${year}`;
+  const seq = extractMaxSequenceForPrefix(existingNumbers, prefix, safeCode, year);
   const nextSeq = seq + 1;
   return {
-    number: formatDocumentNumber(prefix, entityCode, year, nextSeq),
+    number: formatDocumentNumber(prefix, safeCode, year, nextSeq),
     nextCounter: {
       id: counterId,
       prefix,
       entityId,
-      entityCode,
+      entityCode: safeCode,
       year,
       lastSequence: nextSeq,
       updatedAt: new Date().toISOString(),
@@ -103,12 +92,14 @@ export function extractMaxSequenceForPrefix(
   entityCode: string,
   year: number
 ): number {
-  const matchingPrefix = `${prefix}-${entityCode}-${year}-`;
+  const safeCode = sanitizeCounterEntityCode(entityCode);
+  const matchingPrefix = `${prefix}-${safeCode}-${year}-`;
   let maxSeq = 0;
-  for (const num of existingNumbers) {
+  for (const rawNum of existingNumbers) {
+    const num = typeof rawNum === 'string' ? rawNum.trim() : '';
     if (num && num.startsWith(matchingPrefix)) {
       const parsed = Number.parseInt(num.slice(matchingPrefix.length), 10);
-      if (!Number.isNaN(parsed) && parsed > maxSeq) {
+      if (Number.isFinite(parsed) && parsed > maxSeq) {
         maxSeq = parsed;
       }
     }
