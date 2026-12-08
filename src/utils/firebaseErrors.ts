@@ -123,6 +123,7 @@ export interface ParsedFirestoreErrorInfo {
   error: string;
   operationType?: string;
   path?: string | null;
+  detail?: string;
 }
 
 export function parseFirestoreErrorInfo(error: unknown): ParsedFirestoreErrorInfo | null {
@@ -133,11 +134,15 @@ export function parseFirestoreErrorInfo(error: unknown): ParsedFirestoreErrorInf
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (typeof parsed.error !== 'string') return null;
-    return {
+    const result: ParsedFirestoreErrorInfo = {
       error: parsed.error,
       operationType: typeof parsed.operationType === 'string' ? parsed.operationType : undefined,
       path: typeof parsed.path === 'string' || parsed.path === null ? parsed.path : undefined,
     };
+    if (typeof parsed.detail === 'string' && parsed.detail.trim()) {
+      result.detail = parsed.detail.trim();
+    }
+    return result;
   } catch {
     return null;
   }
@@ -157,10 +162,11 @@ export function formatFirestoreActionErrorMessage(
       parsed.error.toLowerCase().includes('insufficient permissions');
     const location = parsed.path ? ` sur « ${parsed.path} »` : '';
     const op = parsed.operationType ? ` (${parsed.operationType})` : '';
+    const detailSuffix = parsed.detail ? ` — ${parsed.detail}` : '';
     if (isPerm) {
-      return `Droits Firestore insuffisants ou règle de sécurité bloquante${location}${op}.`;
+      return `Droits Firestore insuffisants ou règle de sécurité bloquante${location}${op}.${detailSuffix}`;
     }
-    return `${parsed.error}${location}${op}`;
+    return `${parsed.error}${location}${op}${detailSuffix}`;
   }
   const msg = extractErrorMessage(error).trim();
   if (!msg) return fallback;

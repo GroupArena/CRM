@@ -113,6 +113,7 @@ export interface FirestoreErrorInfo {
   error: string;
   operationType: OperationType;
   path: string | null;
+  detail?: string;
   authInfo: {
     userId?: string | null;
     email?: string | null;
@@ -129,7 +130,8 @@ export interface FirestoreErrorInfo {
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
-  path: string | null
+  path: string | null,
+  detail?: string
 ): never {
   const isDev = Boolean(import.meta.env?.DEV);
   const errInfo: FirestoreErrorInfo = {
@@ -148,6 +150,7 @@ export function handleFirestoreError(
     },
     operationType,
     path,
+    ...(detail ? { detail } : {}),
   };
   console.error('Firestore Error:', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));

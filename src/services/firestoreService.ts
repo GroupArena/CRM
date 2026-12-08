@@ -19,6 +19,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
+  auth,
   db,
   handleFirestoreError,
   OperationType,
@@ -28,6 +29,7 @@ import {
   AccountAccessDeniedError,
   isAccountAccessDeniedError,
   isFirestoreOfflineError,
+  isFirestorePermissionError,
 } from '../utils/firebaseErrors';
 import type {
   AuditLog,
@@ -77,6 +79,7 @@ import {
   DEFAULT_TAGS,
 } from './seedData';
 import {
+  diagnoseInvoiceWritePayloadsForRules,
   formatDocumentNumber,
   sanitizeCounterEntityCode,
   sanitizeInvoiceForWrite,
@@ -623,10 +626,11 @@ export async function saveInvoiceWithItems(
   convertQuoteId?: string
 ): Promise<void> {
   if (!db) throw new Error('Firestore non initialisé.');
+  const cleanInv = sanitizeInvoiceForWrite(invoice);
+  const cleanItems = items.map((item) => sanitizeInvoiceItemForWrite(item));
   try {
     const batch = writeBatch(db);
     const invRef = doc(db, 'invoices', invoice.id);
-    const cleanInv = sanitizeInvoiceForWrite(invoice);
     if (isNew) {
       batch.set(invRef, {
         ...cleanInv,
@@ -660,9 +664,8 @@ export async function saveInvoiceWithItems(
         }
       }
     }
-    for (const item of items) {
-      const cleanItem = sanitizeInvoiceItemForWrite(item);
-      batch.set(doc(db, 'invoiceItems', item.id), cleanItem);
+    for (let idx = 0; idx < items.length; idx++) {
+      batch.set(doc(db, 'invoiceItems', items[idx].id), cleanItems[idx]);
     }
     if (convertQuoteId) {
       batch.update(doc(db, 'quotes', convertQuoteId), {
@@ -673,11 +676,42 @@ export async function saveInvoiceWithItems(
     }
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(
-      error,
-      isNew ? OperationType.CREATE : OperationType.UPDATE,
-      `invoices/${invoice.id}`
-    );
+    let targetPath = `invoices/${invoice.id}`;
+    let targetOp = isNew ? OperationType.CREATE : OperationType.UPDATE;
+    let detail: string | undefined;
+
+    if (isFirestorePermissionError(error) && db) {
+      try {
+        const fbUid = auth?.currentUser?.uid;
+        const [userSnap, quoteSnap] = await Promise.all([
+          fbUid ? getDoc(doc(db, 'users', fbUid)).catch(() => null) : Promise.resolve(null),
+          convertQuoteId
+            ? getDoc(doc(db, 'quotes', convertQuoteId)).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        const diag = diagnoseInvoiceWritePayloadsForRules({
+          invoice: cleanInv,
+          items: cleanItems,
+          isNew,
+          authUid: fbUid,
+          emailVerified: auth?.currentUser?.emailVerified,
+          userDoc: userSnap ? (userSnap.exists() ? (userSnap.data() as Record<string, unknown>) : null) : undefined,
+          convertQuoteId,
+          quoteDoc: quoteSnap ? (quoteSnap.exists() ? (quoteSnap.data() as Record<string, unknown>) : null) : undefined,
+        });
+        if (diag.failingPath) targetPath = diag.failingPath;
+        if (diag.failingOperation) {
+          targetOp = diag.failingOperation === 'update' ? OperationType.UPDATE : OperationType.CREATE;
+        }
+        if (diag.reasons.length > 0) {
+          detail = diag.reasons.join(' ');
+        }
+      } catch {
+        // Diagnostic non bloquant
+      }
+    }
+
+    handleFirestoreError(error, targetOp, targetPath, detail);
   }
 }
 

@@ -23,6 +23,7 @@ import {
   computeSequenceMetrics,
   DEFAULT_PRODUCT_CATEGORIES,
   DEFAULT_PRODUCT_FOLDERS,
+  diagnoseInvoiceWritePayloadsForRules,
   EARLY_BIRD_DEFAULT_LABEL,
   findDuplicateCompanies,
   findDuplicateContacts,
@@ -1883,5 +1884,39 @@ test('Firestore sanitizers strip null/undefined fields, clamp strings, and enfor
   assert.equal((cleanNotif.title as string).length, 200);
   assert.equal((cleanNotif.message as string).length, 600);
   assert.equal((cleanNotif.actorName as string).length, 120);
+});
+
+test('diagnoseInvoiceWritePayloadsForRules identifies legacy quote field gaps and auth mismatches', () => {
+  const cleanInv = {
+    id: 'inv-1',
+    entityId: 'arena-business-center',
+    contactId: 'ct-1',
+    createdByUid: 'uid-admin',
+  };
+  const legacyQuoteDiag = diagnoseInvoiceWritePayloadsForRules({
+    invoice: cleanInv,
+    items: [{ id: 'ii-1', label: 'Domiciliation' }],
+    isNew: true,
+    authUid: 'uid-admin',
+    emailVerified: true,
+    userDoc: { role: 'super_admin', active: true, entityIds: ['arena-business-center'] },
+    convertQuoteId: 'quote-legacy',
+    quoteDoc: { entityId: 'arena-business-center', status: 'Accepté' },
+  });
+  assert.equal(legacyQuoteDiag.failingPath, 'quotes/quote-legacy');
+  assert.equal(legacyQuoteDiag.failingOperation, 'update');
+  assert.match(legacyQuoteDiag.reasons[0] ?? '', /sans champ id interne/i);
+
+  const okDiag = diagnoseInvoiceWritePayloadsForRules({
+    invoice: cleanInv,
+    items: [{ id: 'ii-1', label: 'Domiciliation' }],
+    isNew: true,
+    authUid: 'uid-admin',
+    emailVerified: true,
+    userDoc: { role: 'super_admin', active: true, entityIds: ['arena-business-center'] },
+    convertQuoteId: 'quote-ok',
+    quoteDoc: { id: 'quote-ok', entityId: 'arena-business-center', status: 'Accepté' },
+  });
+  assert.equal(okDiag.reasons.length, 0);
 });
 

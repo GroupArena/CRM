@@ -77,4 +77,15 @@ test('parseFirestoreErrorInfo and formatFirestoreActionErrorMessage expose path 
   assert.match(formatted, /quotes\/quote-123/);
   assert.match(formatted, /update/);
   assert.doesNotMatch(formatted, /secret@example\.com/);
+
+  const withDetail = JSON.stringify({
+    error: 'Missing or insufficient permissions.',
+    operationType: 'update',
+    path: 'quotes/quote-old',
+    detail: 'Devis quotes/quote-old sans champ id interne.',
+    authInfo: { userId: 'u-1' },
+  });
+  const formattedDetail = formatFirestoreActionErrorMessage(new Error(withDetail));
+  assert.match(formattedDetail, /quotes\/quote-old/);
+  assert.match(formattedDetail, /sans champ id interne/);
 });

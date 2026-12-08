@@ -410,7 +410,7 @@ service cloud.firestore {
         ])
         && isValidId(data.id)
         && isValidId(data.entityId)
-        && isValidId(data.contactId)
+        && isValidString(data.contactId, 1, 128)
         && (!('companyId' in data) || isValidString(data.companyId, 0, 128))
         && (!('opportunityId' in data) || isValidString(data.opportunityId, 0, 128))
         && isValidString(data.quoteNumber, 3, 60)
@@ -469,7 +469,7 @@ service cloud.firestore {
         ])
         && isValidId(data.id)
         && isValidId(data.entityId)
-        && isValidId(data.contactId)
+        && isValidString(data.contactId, 1, 128)
         && (!('companyId' in data) || isValidString(data.companyId, 0, 128))
         && (!('quoteId' in data) || isValidString(data.quoteId, 0, 128))
         && isValidString(data.invoiceNumber, 3, 60)
@@ -1019,18 +1019,19 @@ service cloud.firestore {
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
         && hasEntityAccess(incoming().entityId);
       allow update: if canWriteCrmData() && isValidId(quoteId)
-        && incoming().id == existing().id && incoming().entityId == existing().entityId
+        && (!('id' in existing()) || incoming().id == existing().id)
+        && (!('entityId' in existing()) || incoming().entityId == existing().entityId)
         && (!('createdByUid' in existing()) || incoming().createdByUid == existing().createdByUid)
         && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
-        && hasEntityAccess(existing().entityId)
+        && (!('entityId' in existing()) ? isSuperAdmin() : hasEntityAccess(existing().entityId))
         && (
-          isValidQuote(incoming())
-          || (
+          (
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'convertedInvoiceId', 'updatedAt'])
             && incoming().status in ['Brouillon', 'Envoyé', 'Accepté', 'Refusé', 'Expiré', 'Converti en facture']
             && (!('convertedInvoiceId' in incoming()) || isValidString(incoming().convertedInvoiceId, 0, 128))
           )
+          || isValidQuote(incoming())
         );
       allow delete: if isSuperAdmin() && isValidId(quoteId);
     }

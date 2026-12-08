@@ -2254,6 +2254,133 @@ export function sanitizeNotificationForWrite(
   return clean;
 }
 
+const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
+export interface InvoiceBatchRuleDiagnosis {
+  failingPath?: string;
+  failingOperation?: 'create' | 'update';
+  reasons: string[];
+}
 
+export function diagnoseInvoiceWritePayloadsForRules(params: {
+  invoice: Record<string, unknown>;
+  items: Record<string, unknown>[];
+  isNew: boolean;
+  authUid?: string | null;
+  emailVerified?: boolean | null;
+  userDoc?: Record<string, unknown> | null;
+  convertQuoteId?: string;
+  quoteDoc?: Record<string, unknown> | null;
+}): InvoiceBatchRuleDiagnosis {
+  const {
+    invoice,
+    items,
+    isNew,
+    authUid,
+    emailVerified,
+    userDoc,
+    convertQuoteId,
+    quoteDoc,
+  } = params;
+  const reasons: string[] = [];
+  let failingPath: string | undefined;
+  let failingOperation: 'create' | 'update' | undefined;
 
+  if (!authUid) {
+    reasons.push('Session Firebase absente (authUid vide).');
+    return { failingPath: `users/unknown`, failingOperation: 'create', reasons };
+  }
+  if (emailVerified !== true) {
+    reasons.push('Email Firebase Auth non vérifié (email_verified != true).');
+    return { failingPath: `users/${authUid}`, failingOperation: 'create', reasons };
+  }
+
+  if (userDoc !== undefined) {
+    if (!userDoc) {
+      reasons.push(`Document utilisateur users/${authUid} introuvable dans Firestore.`);
+      failingPath = failingPath ?? `users/${authUid}`;
+    } else {
+      if (userDoc.active !== true) {
+        reasons.push(`Compte users/${authUid} inactif (active != true).`);
+        failingPath = failingPath ?? `users/${authUid}`;
+      }
+      const role = String(userDoc.role ?? '');
+      if (!['super_admin', 'entity_admin', 'manager', 'sales'].includes(role)) {
+        reasons.push(`Rôle Firestore « ${role || 'aucun'} » insuffisant pour facturer.`);
+        failingPath = failingPath ?? `users/${authUid}`;
+      }
+      const entityId = String(invoice.entityId ?? '');
+      const entityIds = Array.isArray(userDoc.entityIds) ? userDoc.entityIds : [];
+      if (role !== 'super_admin' && !entityIds.includes(entityId)) {
+        reasons.push(`Entité « ${entityId} » absente des entityIds de l'utilisateur.`);
+        failingPath = failingPath ?? `users/${authUid}`;
+      }
+    }
+  }
+
+  const invId = String(invoice.id ?? '');
+  const invEntityId = String(invoice.entityId ?? '');
+  const invContactId = String(invoice.contactId ?? '');
+  const invCreatedBy = String(invoice.createdByUid ?? '');
+
+  if (!VALID_ID_RE.test(invId)) {
+    reasons.push(`ID facture invalide (${invId}).`);
+    failingPath = failingPath ?? `invoices/${invId}`;
+    failingOperation = failingOperation ?? (isNew ? 'create' : 'update');
+  }
+  if (!VALID_ID_RE.test(invEntityId)) {
+    reasons.push(`entityId facture invalide (${invEntityId}).`);
+    failingPath = failingPath ?? `invoices/${invId}`;
+    failingOperation = failingOperation ?? (isNew ? 'create' : 'update');
+  }
+  if (!invContactId || invContactId.length > 128) {
+    reasons.push(`contactId facture invalide (${invContactId}).`);
+    failingPath = failingPath ?? `invoices/${invId}`;
+    failingOperation = failingOperation ?? (isNew ? 'create' : 'update');
+  }
+  if (isNew && invCreatedBy !== authUid) {
+    reasons.push(`createdByUid (${invCreatedBy}) différent du compte connecté (${authUid}).`);
+    failingPath = failingPath ?? `invoices/${invId}`;
+    failingOperation = failingOperation ?? 'create';
+  }
+
+  for (const item of items) {
+    const itemId = String(item.id ?? '');
+    const itemLabel = String(item.label ?? '');
+    if (!VALID_ID_RE.test(itemId)) {
+      reasons.push(`ID ligne facture invalide (${itemId}).`);
+      failingPath = failingPath ?? `invoiceItems/${itemId}`;
+      failingOperation = failingOperation ?? 'create';
+    }
+    if (!itemLabel || itemLabel.length > 200) {
+      reasons.push(`Libellé ligne facture invalide (${itemId}).`);
+      failingPath = failingPath ?? `invoiceItems/${itemId}`;
+      failingOperation = failingOperation ?? 'create';
+    }
+  }
+
+  if (convertQuoteId) {
+    if (!VALID_ID_RE.test(convertQuoteId)) {
+      reasons.push(`ID devis source invalide (${convertQuoteId}).`);
+      failingPath = failingPath ?? `quotes/${convertQuoteId}`;
+      failingOperation = failingOperation ?? 'update';
+    } else if (quoteDoc === null) {
+      reasons.push(`Devis source quotes/${convertQuoteId} introuvable dans Firestore.`);
+      failingPath = failingPath ?? `quotes/${convertQuoteId}`;
+      failingOperation = failingOperation ?? 'update';
+    } else if (quoteDoc) {
+      if (!('entityId' in quoteDoc)) {
+        reasons.push(`Devis quotes/${convertQuoteId} sans champ entityId.`);
+        failingPath = failingPath ?? `quotes/${convertQuoteId}`;
+        failingOperation = failingOperation ?? 'update';
+      }
+      if (!('id' in quoteDoc)) {
+        reasons.push(`Devis quotes/${convertQuoteId} sans champ id interne.`);
+        failingPath = failingPath ?? `quotes/${convertQuoteId}`;
+        failingOperation = failingOperation ?? 'update';
+      }
+    }
+  }
+
+  return { failingPath, failingOperation, reasons };
+}
