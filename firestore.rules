@@ -1012,7 +1012,8 @@ service cloud.firestore {
 
     // --- Facturation, Devis & Paiements (par entité) ---
     match /quotes/{quoteId} {
-      allow get: if isActiveUser() && isValidId(quoteId) && hasEntityAccess(existing().entityId);
+      allow get: if isActiveUser() && isValidId(quoteId)
+        && (!('entityId' in existing()) ? isSuperAdmin() : hasEntityAccess(existing().entityId));
       allow list: if isActiveUser() && (resource.data.entityId in userEntityIds() || isSuperAdmin());
       allow create: if canWriteCrmData() && isValidId(quoteId) && isValidQuote(incoming())
         && incoming().id == quoteId && incoming().createdByUid == request.auth.uid

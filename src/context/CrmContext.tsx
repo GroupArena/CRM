@@ -3078,10 +3078,12 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       const today = new Date().toISOString().slice(0, 10);
       const dueDate = addDaysToDateIso(today, 30);
 
+      const cleanEntityId = quote.entityId.trim();
+      const cleanContactId = quote.contactId.trim();
       const createdInvoice = await createInvoice(
         {
-          entityId: quote.entityId,
-          contactId: quote.contactId,
+          entityId: cleanEntityId,
+          contactId: cleanContactId,
           companyId: quote.companyId ?? '',
           quoteId: quote.id,
           issueDate: today,

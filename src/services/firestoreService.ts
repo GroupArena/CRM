@@ -683,10 +683,20 @@ export async function saveInvoiceWithItems(
     if (isFirestorePermissionError(error) && db) {
       try {
         const fbUid = auth?.currentUser?.uid;
+        let userReadError: string | null = null;
+        let quoteReadError: string | null = null;
         const [userSnap, quoteSnap] = await Promise.all([
-          fbUid ? getDoc(doc(db, 'users', fbUid)).catch(() => null) : Promise.resolve(null),
+          fbUid
+            ? getDoc(doc(db, 'users', fbUid)).catch((err) => {
+                userReadError = err instanceof Error ? err.message : String(err);
+                return null;
+              })
+            : Promise.resolve(null),
           convertQuoteId
-            ? getDoc(doc(db, 'quotes', convertQuoteId)).catch(() => null)
+            ? getDoc(doc(db, 'quotes', convertQuoteId)).catch((err) => {
+                quoteReadError = err instanceof Error ? err.message : String(err);
+                return null;
+              })
             : Promise.resolve(null),
         ]);
         const diag = diagnoseInvoiceWritePayloadsForRules({
@@ -695,9 +705,19 @@ export async function saveInvoiceWithItems(
           isNew,
           authUid: fbUid,
           emailVerified: auth?.currentUser?.emailVerified,
-          userDoc: userSnap ? (userSnap.exists() ? (userSnap.data() as Record<string, unknown>) : null) : undefined,
+          userDoc: userSnap
+            ? userSnap.exists()
+              ? (userSnap.data() as Record<string, unknown>)
+              : null
+            : undefined,
+          userReadError,
           convertQuoteId,
-          quoteDoc: quoteSnap ? (quoteSnap.exists() ? (quoteSnap.data() as Record<string, unknown>) : null) : undefined,
+          quoteDoc: quoteSnap
+            ? quoteSnap.exists()
+              ? (quoteSnap.data() as Record<string, unknown>)
+              : null
+            : undefined,
+          quoteReadError,
         });
         if (diag.failingPath) targetPath = diag.failingPath;
         if (diag.failingOperation) {
@@ -705,6 +725,9 @@ export async function saveInvoiceWithItems(
         }
         if (diag.reasons.length > 0) {
           detail = diag.reasons.join(' ');
+        } else {
+          detail =
+            'Les données locales respectent le schéma attendu ; vérifiez que les règles Firestore (firestore.rules) déployées sur cette base sont à jour.';
         }
       } catch {
         // Diagnostic non bloquant

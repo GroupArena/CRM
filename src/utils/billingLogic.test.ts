@@ -1886,16 +1886,41 @@ test('Firestore sanitizers strip null/undefined fields, clamp strings, and enfor
   assert.equal((cleanNotif.actorName as string).length, 120);
 });
 
-test('diagnoseInvoiceWritePayloadsForRules identifies legacy quote field gaps and auth mismatches', () => {
+test('diagnoseInvoiceWritePayloadsForRules identifies legacy quote field gaps, sales approval mismatches, and auth/read errors', () => {
   const cleanInv = {
     id: 'inv-1',
     entityId: 'arena-business-center',
     contactId: 'ct-1',
+    invoiceNumber: 'FAC-ABC-2026-0001',
+    status: 'Émise',
+    approvalStatus: 'approved',
+    issueDate: '2026-12-08',
+    dueDate: '2027-01-07',
+    currency: 'MGA',
+    subtotal: 100000,
+    vatAmount: 0,
+    total: 100000,
+    paidAmount: 0,
+    remainingAmount: 100000,
     createdByUid: 'uid-admin',
   };
+  const cleanItems = [
+    {
+      id: 'ii-1',
+      invoiceId: 'inv-1',
+      entityId: 'arena-business-center',
+      label: 'Domiciliation',
+      quantity: 1,
+      unitPrice: 100000,
+      vatRate: 0,
+      lineTotal: 100000,
+      orderIndex: 0,
+    },
+  ];
+
   const legacyQuoteDiag = diagnoseInvoiceWritePayloadsForRules({
     invoice: cleanInv,
-    items: [{ id: 'ii-1', label: 'Domiciliation' }],
+    items: cleanItems,
     isNew: true,
     authUid: 'uid-admin',
     emailVerified: true,
@@ -1907,9 +1932,34 @@ test('diagnoseInvoiceWritePayloadsForRules identifies legacy quote field gaps an
   assert.equal(legacyQuoteDiag.failingOperation, 'update');
   assert.match(legacyQuoteDiag.reasons[0] ?? '', /sans champ id interne/i);
 
+  const salesApprovalDiag = diagnoseInvoiceWritePayloadsForRules({
+    invoice: { ...cleanInv, createdByUid: 'uid-sales', approvalStatus: 'approved' },
+    items: cleanItems,
+    isNew: true,
+    authUid: 'uid-sales',
+    emailVerified: true,
+    userDoc: { role: 'sales', active: true, entityIds: ['arena-business-center'] },
+  });
+  assert.equal(salesApprovalDiag.failingPath, 'invoices/inv-1');
+  assert.match(salesApprovalDiag.reasons[0] ?? '', /pending_approval/i);
+
+  const quoteReadDiag = diagnoseInvoiceWritePayloadsForRules({
+    invoice: cleanInv,
+    items: cleanItems,
+    isNew: true,
+    authUid: 'uid-admin',
+    emailVerified: true,
+    userDoc: { role: 'super_admin', active: true, entityIds: ['arena-business-center'] },
+    convertQuoteId: 'quote-err',
+    quoteReadError: 'Missing or insufficient permissions.',
+  });
+  assert.equal(quoteReadDiag.failingPath, 'quotes/quote-err');
+  assert.equal(quoteReadDiag.failingOperation, 'update');
+  assert.match(quoteReadDiag.reasons[0] ?? '', /refusée/i);
+
   const okDiag = diagnoseInvoiceWritePayloadsForRules({
     invoice: cleanInv,
-    items: [{ id: 'ii-1', label: 'Domiciliation' }],
+    items: cleanItems,
     isNew: true,
     authUid: 'uid-admin',
     emailVerified: true,
