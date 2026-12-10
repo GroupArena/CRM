@@ -35,7 +35,11 @@ import {
   canSendInvoiceToClient,
   canValidateInvoices,
   formatCompanyRecipientName,
+  formatNif,
+  formatRcsDisplay,
+  formatStat,
   getEffectiveInvoiceApprovalStatus,
+  getLatestPaymentDateForInvoice,
   resolveInvoiceStatus,
 } from '../utils/billingLogic';
 import { exportInvoicePdf } from '../utils/pdfExport';
@@ -181,10 +185,14 @@ export function InvoicesPage() {
       inv.depositPercentage && inv.depositPercentage < 100
         ? inv.depositPercentage
         : linkedDep?.depositPercentage ?? inv.depositPercentage;
+    const effectiveInvStatus = resolveInvoiceStatus(inv, new Date().toISOString());
+    const latestPaymentDate =
+      getLatestPaymentDateForInvoice(inv.id, payments) ??
+      (effectiveInvStatus === 'Payée' ? inv.updatedAt : undefined);
     const filename = await exportInvoicePdf(
       { ...inv, depositPercentage: resolvedPct },
       items,
-      { entity, legal, company, contact }
+      { entity, legal, company, contact, paymentDate: latestPaymentDate }
     );
     addToast({ type: 'success', title: 'Facture PDF exportée', description: filename });
   };
@@ -269,9 +277,9 @@ export function InvoicesPage() {
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-4 font-sans tabular-nums text-slate-600">
-            <span>NIF : {activeLegal.nif || '—'}</span>
-            <span>STAT : {activeLegal.stat || '—'}</span>
-            <span>RCS : {activeLegal.rcs || '—'}</span>
+            <span>NIF : {formatNif(activeLegal.nif) || '—'}</span>
+            <span>STAT : {formatStat(activeLegal.stat) || '—'}</span>
+            <span>RCS : {formatRcsDisplay(activeLegal.rcs) || '—'}</span>
             <span className="font-sans text-slate-500">TVA non applicable</span>
           </div>
         </div>

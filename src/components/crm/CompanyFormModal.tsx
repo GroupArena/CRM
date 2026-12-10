@@ -3,7 +3,13 @@ import { AlertTriangle } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { useCrm } from '../../context/CrmContext';
 import { LEGAL_STATUS_OPTIONS, type Company } from '../../types';
-import { findDuplicateCompanies, isValidHttpUrl } from '../../utils/billingLogic';
+import {
+  findDuplicateCompanies,
+  formatNif,
+  formatRcsInput,
+  formatStat,
+  isValidHttpUrl,
+} from '../../utils/billingLogic';
 import { normalizeOptionalHttpUrl } from '../../utils/crmLogic';
 
 interface CompanyFormModalProps {
@@ -47,9 +53,9 @@ export function CompanyFormModal({
       setLegalName(initialCompany.legalName);
       setTradeName(initialCompany.tradeName);
       setLegalStatus(initialCompany.legalStatus || 'SARL');
-      setNif(initialCompany.nif);
-      setStat(initialCompany.stat);
-      setRcs(initialCompany.rcs ?? '');
+      setNif(formatNif(initialCompany.nif));
+      setStat(formatStat(initialCompany.stat));
+      setRcs(formatRcsInput(initialCompany.rcs));
       setAddress(initialCompany.address);
       setCity(initialCompany.city);
       setCountry(initialCompany.country ?? '');
@@ -108,9 +114,9 @@ export function CompanyFormModal({
         legalName: legalName.trim(),
         tradeName: tradeName.trim() || legalName.trim(),
         legalStatus: legalStatus.trim(),
-        nif: nif.trim(),
-        stat: stat.trim(),
-        rcs: rcs.trim(),
+        nif: formatNif(nif),
+        stat: formatStat(stat),
+        rcs: formatRcsInput(rcs),
         address: address.trim(),
         city: city.trim(),
         country: country.trim(),
@@ -242,8 +248,10 @@ export function CompanyFormModal({
             <input
               id="comp-nif"
               type="text"
+              placeholder="ex. 4001 829 301"
               value={nif}
-              onChange={(e) => setNif(e.target.value)}
+              onChange={(e) => setNif(formatNif(e.target.value))}
+              onBlur={() => setNif((prev) => formatNif(prev))}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm font-sans tabular-nums"
             />
           </div>
@@ -254,8 +262,10 @@ export function CompanyFormModal({
             <input
               id="comp-stat"
               type="text"
+              placeholder="ex. 45210 11 202 0 10452"
               value={stat}
-              onChange={(e) => setStat(e.target.value)}
+              onChange={(e) => setStat(formatStat(e.target.value))}
+              onBlur={() => setStat((prev) => formatStat(prev))}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm font-sans tabular-nums"
             />
           </div>
@@ -267,9 +277,10 @@ export function CompanyFormModal({
               id="comp-rcs"
               type="text"
               maxLength={60}
-              placeholder="ex. RCS Antananarivo 2020 B 00123"
+              placeholder="ex. 2020 B 01045"
               value={rcs}
-              onChange={(e) => setRcs(e.target.value)}
+              onChange={(e) => setRcs(formatRcsInput(e.target.value, { preserveTrailingSpace: true }))}
+              onBlur={() => setRcs((prev) => formatRcsInput(prev))}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm font-sans tabular-nums"
             />
           </div>

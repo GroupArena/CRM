@@ -8,6 +8,7 @@ import { VipBadge } from '../components/ui/StatusBadge';
 import { EmptyState } from '../components/ui/EmptyState';
 import { CompanyFormModal } from '../components/crm/CompanyFormModal';
 import { MergeDuplicatesModal } from '../components/crm/MergeDuplicatesModal';
+import { formatNif, formatRcsDisplay, formatStat } from '../utils/billingLogic';
 
 export function CompaniesPage() {
   const { companies, contacts, invoices, mergeCompanies, updateCompany } = useCrm();
@@ -24,10 +25,12 @@ export function CompaniesPage() {
     return companies.filter((c) => {
       if (vipOnly && !c.isVip) return false;
       if (!q) return true;
+      const compactQ = q.replace(/\s+/g, '');
       return (
         (c.legalName ?? '').toLowerCase().includes(q) ||
         (c.tradeName ?? '').toLowerCase().includes(q) ||
-        (c.nif ?? '').toLowerCase().includes(q) ||
+        formatNif(c.nif).toLowerCase().includes(q) ||
+        (c.nif ?? '').replace(/\s+/g, '').toLowerCase().includes(compactQ) ||
         (c.city ?? '').toLowerCase().includes(q) ||
         (c.email ?? '').toLowerCase().includes(q)
       );
@@ -135,9 +138,9 @@ export function CompaniesPage() {
                         </span>
                       </td>
                       <td className="py-3 px-4 text-xs font-sans tabular-nums text-slate-600 space-y-0.5">
-                        <p>NIF : {c.nif || '—'}</p>
-                        <p>STAT : {c.stat || '—'}</p>
-                        <p>RCS : {c.rcs || '—'}</p>
+                        <p>NIF : {formatNif(c.nif) || '—'}</p>
+                        <p>STAT : {formatStat(c.stat) || '—'}</p>
+                        <p>RCS : {formatRcsDisplay(c.rcs) || '—'}</p>
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-600">
                         {c.city || '—'}
@@ -201,7 +204,7 @@ export function CompaniesPage() {
         options={companies.map((c) => ({
           id: c.id,
           label: c.legalName,
-          sublabel: c.nif || c.email || c.city,
+          sublabel: formatNif(c.nif) || c.email || c.city,
         }))}
         onConfirmMerge={mergeCompanies}
       />

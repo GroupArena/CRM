@@ -19,6 +19,7 @@ import {
   canSendInvoiceToClient,
   canValidateInvoices,
   getEffectiveInvoiceApprovalStatus,
+  getLatestPaymentDateForInvoice,
   resolveInvoiceStatus,
 } from '../../utils/billingLogic';
 import { exportInvoicePdf } from '../../utils/pdfExport';
@@ -40,6 +41,7 @@ export function InvoiceDocumentModal({
     entities,
     invoices,
     invoiceItems,
+    payments,
     legalSettings,
     companies,
     contacts,
@@ -74,6 +76,9 @@ export function InvoiceDocumentModal({
 
   const approvalStatus = getEffectiveInvoiceApprovalStatus(invoice);
   const effectiveStatus = resolveInvoiceStatus(invoice, new Date().toISOString());
+  const latestPaymentDate =
+    getLatestPaymentDateForInvoice(invoice.id, payments) ??
+    (effectiveStatus === 'Payée' ? invoice.updatedAt : undefined);
   const isSuperAdmin = canValidateInvoices(user);
   const canDeleteInvoice = canDeleteInvoices(user);
   const canSendClient = canSendInvoiceToClient(invoice);
@@ -91,7 +96,7 @@ export function InvoiceDocumentModal({
     const filename = await exportInvoicePdf(
       { ...invoice, depositPercentage: resolvedDepositPercentage },
       items,
-      { entity, legal, company, contact }
+      { entity, legal, company, contact, paymentDate: latestPaymentDate }
     );
     addToast({ type: 'success', title: 'Facture PDF téléchargée', description: filename });
   };
@@ -271,6 +276,7 @@ export function InvoiceDocumentModal({
           total={invoice.total}
           invoiceType={invoice.invoiceType}
           invoiceStatus={effectiveStatus}
+          paymentDate={latestPaymentDate}
           depositPercentage={resolvedDepositPercentage}
           deductedDepositAmount={invoice.deductedDepositAmount}
           showEuroConversion={invoice.showEuroConversion}

@@ -13,7 +13,7 @@ import { ClientHistoryTimeline } from '../components/crm/ClientHistoryTimeline';
 import { CompanyFormModal } from '../components/crm/CompanyFormModal';
 import { ContactFormModal } from '../components/crm/ContactFormModal';
 import { formatCurrency, formatDateFr } from '../utils/crmLogic';
-import { formatInlineAddress } from '../utils/billingLogic';
+import { formatInlineAddress, formatNif, formatRcsDisplay, formatStat } from '../utils/billingLogic';
 
 type CompanyTab = 'history' | 'contacts' | 'opportunities' | 'quotes' | 'invoices' | 'payments';
 
@@ -116,9 +116,15 @@ export function CompanyDetailPage() {
       <div className="rounded-xl border border-slate-200 bg-white p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
         <div>
           <p className="text-xs text-slate-500">NIF / STAT / RCS</p>
-          <p className="font-sans tabular-nums text-xs text-slate-900 mt-1">NIF : {company.nif || '—'}</p>
-          <p className="font-sans tabular-nums text-xs text-slate-700">STAT : {company.stat || '—'}</p>
-          <p className="font-sans tabular-nums text-xs text-slate-700">RCS : {company.rcs || '—'}</p>
+          <p className="font-sans tabular-nums text-xs text-slate-900 mt-1">
+            NIF : {formatNif(company.nif) || '—'}
+          </p>
+          <p className="font-sans tabular-nums text-xs text-slate-700">
+            STAT : {formatStat(company.stat) || '—'}
+          </p>
+          <p className="font-sans tabular-nums text-xs text-slate-700">
+            RCS : {formatRcsDisplay(company.rcs) || '—'}
+          </p>
         </div>
         <div>
           <p className="text-xs text-slate-500">Siège & Adresse</p>

@@ -23,11 +23,13 @@ import {
   computeEuroConversion,
   formatCompanyRecipientName,
   formatDocumentLineDisplayLabel,
+  formatFiscalPairLines,
   formatInlineAddress,
   formatSignedDocumentAmount,
-  getClientFiscalInfo,
   getDocumentAmountInWordsPrefix,
+  getDocumentClientFiscalDisplayLines,
   getInvoiceRubberStampSpec,
+  getInvoiceRubberStampSubLabel,
   getInvoiceTotalsDisplaySpec,
   isDiscountLine,
   parseFormattedDescriptionLines,
@@ -41,6 +43,7 @@ interface PdfDocContext {
   legal?: LegalSetting;
   company?: Company;
   contact?: Contact;
+  paymentDate?: string;
 }
 
 interface LoadedImageData {
@@ -350,6 +353,8 @@ interface UnifiedPdfDocumentInput {
   total: number;
   invoiceType?: InvoiceType;
   invoiceStatus?: InvoiceStatus;
+  paymentDate?: string;
+  referenceDateIso?: string;
   depositPercentage?: number;
   deductedDepositAmount?: number;
   showEuroConversion?: boolean;
@@ -586,6 +591,32 @@ export async function buildArenaA4Pdf(
       charSpace: stampCharSpace,
     });
 
+    const rubberStampSubLabel = getInvoiceRubberStampSubLabel({
+      kind: input.kind,
+      invoiceStatus: input.invoiceStatus,
+      paymentDate: input.paymentDate ?? ctx.paymentDate,
+      dueDate: input.secondaryDate,
+      referenceDateIso: input.referenceDateIso,
+    });
+    if (rubberStampSubLabel) {
+      const subFontSize = 8.5;
+      const subCharSpace = 0.12 * subFontSize * (25.4 / 72);
+      doc.setFont('courier', 'bold');
+      doc.setFontSize(subFontSize);
+      doc.setTextColor(r, g, b);
+      const subBaseW = doc.getTextWidth(rubberStampSubLabel);
+      const subTotalW =
+        subBaseW + Math.max(0, rubberStampSubLabel.length - 1) * subCharSpace;
+      const subLx = -subTotalW / 2;
+      const subLy = outerH / 2 + 4.2;
+      const subTx = cx + subLx * cosT - subLy * sinT;
+      const subTy = cy + subLx * sinT + subLy * cosT;
+      doc.text(rubberStampSubLabel, subTx, subTy, {
+        angle: angleDeg,
+        charSpace: subCharSpace,
+      });
+    }
+
     doc.restoreGraphicsState();
   }
 
@@ -604,20 +635,13 @@ export async function buildArenaA4Pdf(
   doc.setFontSize(8);
   doc.setTextColor(31, 41, 55);
   if (ctx.legal?.address) {
-    const addrLines = doc.splitTextToSize(ctx.legal.address, 95);
+    const addrLines = doc.splitTextToSize(ctx.legal.address, 100);
     doc.text(addrLines, 14, yLeft);
     yLeft += addrLines.length * 4;
   }
-  if (ctx.legal?.nif) {
-    doc.text(`NIF: ${ctx.legal.nif}`, 14, yLeft);
-    yLeft += 4;
-  }
-  if (ctx.legal?.stat) {
-    doc.text(`STAT: ${ctx.legal.stat}`, 14, yLeft);
-    yLeft += 4;
-  }
-  if (ctx.legal?.rcs) {
-    doc.text(`RCS: ${ctx.legal.rcs}`, 14, yLeft);
+  const senderFiscalLines = formatFiscalPairLines(ctx.legal);
+  for (const fiscalLine of senderFiscalLines) {
+    doc.text(fiscalLine, 14, yLeft);
     yLeft += 4;
   }
 
@@ -652,9 +676,9 @@ export async function buildArenaA4Pdf(
     doc.text(compAddr, 14, clientY);
     clientY += compAddr.length * 4;
   }
-  const clientFiscal = getClientFiscalInfo(ctx.company, ctx.contact);
-  for (const fiscalLine of clientFiscal.lines) {
-    doc.text(`${fiscalLine.label}: ${fiscalLine.value}`, 14, clientY);
+  const clientFiscalLines = getDocumentClientFiscalDisplayLines(ctx.company, ctx.contact);
+  for (const fiscalLine of clientFiscalLines) {
+    doc.text(fiscalLine, 14, clientY);
     clientY += 4;
   }
 
@@ -1288,6 +1312,7 @@ export async function exportInvoicePdf(
       total: invoice.total,
       invoiceType: invoice.invoiceType,
       invoiceStatus: effectiveStatus,
+      paymentDate: ctx.paymentDate,
       depositPercentage: invoice.depositPercentage,
       deductedDepositAmount: invoice.deductedDepositAmount,
       showEuroConversion: invoice.showEuroConversion,

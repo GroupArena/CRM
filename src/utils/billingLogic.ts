@@ -647,6 +647,139 @@ export function getClientFiscalInfo(
   };
 }
 
+function groupDigitsByPattern(digits: string, groups: number[]): string {
+  const parts: string[] = [];
+  let offset = 0;
+  for (const size of groups) {
+    if (offset >= digits.length) break;
+    parts.push(digits.slice(offset, offset + size));
+    offset += size;
+  }
+  if (offset < digits.length) {
+    parts.push(digits.slice(offset));
+  }
+  return parts.join(' ');
+}
+
+/**
+ * Normalise un NIF au format XXXX XXX XXX (même collé lors d'un copier-coller).
+ */
+export function formatNif(raw?: string | null): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits) return trimmed;
+  return groupDigitsByPattern(digits, [4, 3, 3]);
+}
+
+/**
+ * Normalise un STAT au format XXXXX XX XXX X XXXXX (16 chiffres)
+ * ou XXXXX XX XXXX X XXXXX (17 chiffres), même collé lors d'un copier-coller.
+ */
+export function formatStat(raw?: string | null): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits) return trimmed;
+  const groups = digits.length >= 17 ? [5, 2, 4, 1, 5] : [5, 2, 3, 1, 5];
+  return groupDigitsByPattern(digits, groups);
+}
+
+/**
+ * Normalise un numéro RCS lors de la saisie / copier-coller au format XXXX X XXXXX.
+ */
+export function formatRcsInput(
+  raw?: string | null,
+  options?: { preserveTrailingSpace?: boolean }
+): string {
+  const preserveTrailing = Boolean(options?.preserveTrailingSpace);
+  const rawStr = raw ?? '';
+  const hasTrailingSpace = preserveTrailing && /\s$/.test(rawStr) && rawStr.trim().length > 0;
+
+  let cleaned = rawStr
+    .trim()
+    .replace(/^rcs\s*:\s*/i, '')
+    .replace(/^rcs\s+(?=\d{4}[\s\-/]*[a-zA-Z])/i, '')
+    .replace(/\s+/g, ' ');
+
+  if (!cleaned) return '';
+
+  cleaned = cleaned.replace(
+    /(\d{4})[\s\-/]*([A-Za-z])[\s\-/]*(\d+)/g,
+    (_m, year: string, letter: string, num: string) =>
+      `${year} ${letter.toUpperCase()} ${num}`
+  );
+  cleaned = cleaned.replace(
+    /(\d{4})[\s\-/]*([A-Za-z])$/g,
+    (_m, year: string, letter: string) => `${year} ${letter.toUpperCase()}`
+  );
+
+  if (hasTrailingSpace && !cleaned.endsWith(' ')) {
+    return `${cleaned} `;
+  }
+  return cleaned;
+}
+
+/**
+ * Normalise l'affichage d'un RCS pour les documents (sans préfixe "RCS :" redondant).
+ */
+export function formatRcsDisplay(raw?: string | null): string {
+  const cleaned = (raw ?? '')
+    .trim()
+    .replace(/^rcs\s*:?\s*/i, '')
+    .replace(/\s+/g, ' ');
+  if (!cleaned) return '';
+  return cleaned.replace(
+    /(\d{4})[\s\-/]*([A-Za-z])[\s\-/]*(\d+)/g,
+    (_m, year: string, letter: string, num: string) =>
+      `${year} ${letter.toUpperCase()} ${num}`
+  );
+}
+
+/**
+ * Formate les mentions fiscales sur 2 lignes :
+ *   NIF: XXXX XXX XXX | STAT: XXXXX XX XXX X XXXXX
+ *   RCS: XXXX X XXXXX
+ */
+export function formatFiscalPairLines(fiscal?: {
+  nif?: string | null;
+  stat?: string | null;
+  rcs?: string | null;
+} | null): string[] {
+  if (!fiscal) return [];
+  const nif = formatNif(fiscal.nif);
+  const stat = formatStat(fiscal.stat);
+  const rcs = formatRcsDisplay(fiscal.rcs);
+  const lines: string[] = [];
+
+  const firstParts: string[] = [];
+  if (nif) firstParts.push(`NIF: ${nif}`);
+  if (stat) firstParts.push(`STAT: ${stat}`);
+  if (firstParts.length > 0) {
+    lines.push(firstParts.join(' | '));
+  }
+  if (rcs) {
+    lines.push(`RCS: ${rcs}`);
+  }
+  return lines;
+}
+
+export function getDocumentClientFiscalDisplayLines(
+  company?: Pick<Company, 'legalName' | 'nif' | 'stat' | 'rcs'> | null,
+  contact?: Pick<Contact, 'cin'> | null
+): string[] {
+  const info = getClientFiscalInfo(company, contact);
+  if (info.isIndividual) {
+    const cinLine = info.lines.find((l) => l.label === 'CIN');
+    return [`CIN: ${cinLine?.value ?? ''}`];
+  }
+  return formatFiscalPairLines({
+    nif: company?.nif,
+    stat: company?.stat,
+    rcs: company?.rcs,
+  });
+}
+
 export const INDIVIDUAL_COMPANY_SELECT_VALUE = '__individual__';
 
 export function normalizePersistedCompanyId(companySelectValue: string): string {
@@ -1970,6 +2103,81 @@ export function getInvoiceRubberStampSpec(
       hex: '#DC2626',
       rgb: [220, 38, 38],
     };
+  }
+  return null;
+}
+
+export function formatStampDateFr(dateStr?: string | null): string {
+  if (!dateStr) return '';
+  const clean = dateStr.trim().slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean);
+  if (match) {
+    return `${match[3]}/${match[2]}/${match[1]}`;
+  }
+  const parsed = new Date(dateStr);
+  if (Number.isNaN(parsed.getTime())) return '';
+  const d = String(parsed.getUTCDate()).padStart(2, '0');
+  const m = String(parsed.getUTCMonth() + 1).padStart(2, '0');
+  const y = parsed.getUTCFullYear();
+  return `${d}/${m}/${y}`;
+}
+
+export function computeOverdueDays(
+  dueDate?: string | null,
+  referenceDateIso?: string | null
+): number {
+  if (!dueDate) return 0;
+  const dueClean = dueDate.trim().slice(0, 10);
+  const dueMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dueClean);
+  if (!dueMatch) return 0;
+  const refClean = (referenceDateIso || new Date().toISOString()).trim().slice(0, 10);
+  const refMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(refClean);
+  if (!refMatch) return 0;
+  const dueMs = Date.UTC(Number(dueMatch[1]), Number(dueMatch[2]) - 1, Number(dueMatch[3]));
+  const refMs = Date.UTC(Number(refMatch[1]), Number(refMatch[2]) - 1, Number(refMatch[3]));
+  const diffDays = Math.floor((refMs - dueMs) / 86_400_000);
+  return diffDays > 0 ? diffDays : 0;
+}
+
+export function getLatestPaymentDateForInvoice(
+  invoiceId: string,
+  payments: Pick<Payment, 'invoiceId' | 'paymentDate' | 'createdAt'>[]
+): string | undefined {
+  let latest = '';
+  for (const p of payments) {
+    if (p.invoiceId !== invoiceId) continue;
+    const candidate = (p.paymentDate || p.createdAt || '').trim();
+    if (!candidate) continue;
+    if (
+      !latest ||
+      candidate.slice(0, 10) > latest.slice(0, 10) ||
+      (candidate.slice(0, 10) === latest.slice(0, 10) && candidate > latest)
+    ) {
+      latest = candidate;
+    }
+  }
+  return latest || undefined;
+}
+
+export function getInvoiceRubberStampSubLabel(params: {
+  kind: 'invoice' | 'quote';
+  invoiceStatus?: InvoiceStatus | null;
+  paymentDate?: string | null;
+  dueDate?: string | null;
+  referenceDateIso?: string | null;
+}): string | null {
+  if (params.kind !== 'invoice' || !params.invoiceStatus) return null;
+  if (params.invoiceStatus === 'Payée') {
+    const formatted = formatStampDateFr(params.paymentDate);
+    return formatted ? `LE ${formatted}` : null;
+  }
+  if (params.invoiceStatus === 'En retard') {
+    const days = computeOverdueDays(params.dueDate, params.referenceDateIso);
+    if (days > 0) {
+      return `RETARD : ${days} ${days === 1 ? 'JOUR' : 'JOURS'}`;
+    }
+    const dueFormatted = formatStampDateFr(params.dueDate);
+    return dueFormatted ? `ÉCH. ${dueFormatted}` : null;
   }
   return null;
 }

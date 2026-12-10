@@ -44,6 +44,9 @@ import {
 import { formatCurrency, formatDateTimeFr, sanitizeSafeImageSrc } from '../utils/crmLogic';
 import {
   dedupeCatalogValues,
+  formatNif,
+  formatRcsInput,
+  formatStat,
   isDiscountProduct,
   isValidHttpUrl,
   validateProductInput,
@@ -236,6 +239,9 @@ export function SettingsPage() {
     if (existing) {
       return {
         ...existing,
+        nif: formatNif(existing.nif),
+        stat: formatStat(existing.stat),
+        rcs: formatRcsInput(existing.rcs),
         phone: existing.phone ?? '',
         email: existing.email ?? '',
         bankAccountHolder: existing.bankAccountHolder ?? '',
@@ -1742,8 +1748,14 @@ export function SettingsPage() {
                         <label className="block text-xs font-medium text-slate-700 mb-1">NIF</label>
                         <input
                           type="text"
+                          placeholder="ex. 4001 829 301"
                           value={draft.nif}
-                          onChange={(e) => patchLegalDraft(entity.id, { nif: e.target.value })}
+                          onChange={(e) =>
+                            patchLegalDraft(entity.id, { nif: formatNif(e.target.value) })
+                          }
+                          onBlur={() =>
+                            patchLegalDraft(entity.id, { nif: formatNif(draft.nif) })
+                          }
                           className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm font-sans tabular-nums"
                         />
                       </div>
@@ -1751,8 +1763,14 @@ export function SettingsPage() {
                         <label className="block text-xs font-medium text-slate-700 mb-1">STAT</label>
                         <input
                           type="text"
+                          placeholder="ex. 45210 11 202 0 10452"
                           value={draft.stat}
-                          onChange={(e) => patchLegalDraft(entity.id, { stat: e.target.value })}
+                          onChange={(e) =>
+                            patchLegalDraft(entity.id, { stat: formatStat(e.target.value) })
+                          }
+                          onBlur={() =>
+                            patchLegalDraft(entity.id, { stat: formatStat(draft.stat) })
+                          }
                           className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm font-sans tabular-nums"
                         />
                       </div>
@@ -1767,9 +1785,16 @@ export function SettingsPage() {
                           id={`legal-rcs-${entity.id}`}
                           type="text"
                           maxLength={60}
-                          placeholder="ex. RCS Antananarivo 2020 B 00123"
+                          placeholder="ex. 2020 B 01045"
                           value={draft.rcs ?? ''}
-                          onChange={(e) => patchLegalDraft(entity.id, { rcs: e.target.value })}
+                          onChange={(e) =>
+                            patchLegalDraft(entity.id, {
+                              rcs: formatRcsInput(e.target.value, { preserveTrailingSpace: true }),
+                            })
+                          }
+                          onBlur={() =>
+                            patchLegalDraft(entity.id, { rcs: formatRcsInput(draft.rcs) })
+                          }
                           className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm font-sans tabular-nums"
                         />
                       </div>
@@ -2117,7 +2142,12 @@ export function SettingsPage() {
                       onClick={async () => {
                         try {
                           await saveLegalSetting(
-                            draft,
+                            {
+                              ...draft,
+                              nif: formatNif(draft.nif),
+                              stat: formatStat(draft.stat),
+                              rcs: formatRcsInput(draft.rcs),
+                            },
                             !legalSettings.some((l) => l.entityId === entity.id)
                           );
                           setLegalDrafts((prev) => {

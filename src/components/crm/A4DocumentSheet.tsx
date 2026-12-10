@@ -35,11 +35,13 @@ import {
   computeEuroConversion,
   formatCompanyRecipientName,
   formatDocumentLineDisplayLabel,
+  formatFiscalPairLines,
   formatInlineAddress,
   formatSignedDocumentAmount,
-  getClientFiscalInfo,
   getDocumentAmountInWordsPrefix,
+  getDocumentClientFiscalDisplayLines,
   getInvoiceRubberStampSpec,
+  getInvoiceRubberStampSubLabel,
   getInvoiceTotalsDisplaySpec,
   isDiscountLine,
   parseFormattedDescriptionLines,
@@ -90,6 +92,7 @@ export interface A4DocumentData {
   total: number;
   invoiceType?: InvoiceType;
   invoiceStatus?: InvoiceStatus;
+  paymentDate?: string;
   depositPercentage?: number;
   deductedDepositAmount?: number;
   showEuroConversion?: boolean;
@@ -179,6 +182,7 @@ export const A4DocumentSheet = forwardRef<A4DocumentSheetHandle, A4DocumentData>
     total,
     invoiceType,
     invoiceStatus,
+    paymentDate,
     depositPercentage,
     deductedDepositAmount,
     showEuroConversion,
@@ -252,7 +256,8 @@ export const A4DocumentSheet = forwardRef<A4DocumentSheetHandle, A4DocumentData>
 
   const theme = getEntityInvoiceTheme(entityId, entity?.color);
   const footerRightTextHex = getFooterRightTextHex(theme.secondaryRgb);
-  const clientFiscal = getClientFiscalInfo(company, contact);
+  const senderFiscalLines = formatFiscalPairLines(legal);
+  const clientFiscalLines = getDocumentClientFiscalDisplayLines(company, contact);
   const clientAddressLine = formatInlineAddress(company?.address, company?.city, company?.country);
 
   const {
@@ -269,6 +274,12 @@ export const A4DocumentSheet = forwardRef<A4DocumentSheetHandle, A4DocumentData>
     deductedDepositAmount,
   });
   const rubberStamp = getInvoiceRubberStampSpec(kind, invoiceStatus);
+  const rubberStampSubLabel = getInvoiceRubberStampSubLabel({
+    kind,
+    invoiceStatus,
+    paymentDate,
+    dueDate: secondaryDate,
+  });
 
   const currencyLabel = currency === 'MGA' ? 'Ariary' : currency;
   const totalWords = formatInvoiceAmountInWords(total, currency);
@@ -374,6 +385,8 @@ export const A4DocumentSheet = forwardRef<A4DocumentSheetHandle, A4DocumentData>
     subtotal,
     total,
     invoiceType,
+    invoiceStatus,
+    paymentDate,
     depositPercentage,
     deductedDepositAmount,
     showEuroConversion,
@@ -531,50 +544,66 @@ export const A4DocumentSheet = forwardRef<A4DocumentSheetHandle, A4DocumentData>
 
       {/* DE: Bloc émetteur + Tampon officiel Payé / En retard (factures uniquement) */}
       <div className="flex items-center justify-between gap-6">
-        <div className="text-[12px] leading-relaxed text-slate-800 space-y-0.5 min-w-0 flex-1 max-w-[430px]">
+        <div className="text-[12px] leading-relaxed text-slate-800 space-y-0.5 min-w-0 flex-1 max-w-[470px]">
           <p className="font-bold text-slate-900 uppercase">DE:</p>
           <p className="font-bold text-slate-900 uppercase">
             {legal?.legalName || entity?.name || 'ARENA GROUP'}
           </p>
           {legal?.address && <p>{legal.address}</p>}
-          {legal?.nif && <p>NIF: {legal.nif}</p>}
-          {legal?.stat && <p>STAT: {legal.stat}</p>}
-          {legal?.rcs && <p>RCS: {legal.rcs}</p>}
+          {senderFiscalLines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
         </div>
 
         {rubberStamp && (
           <div className="shrink-0 pr-3 flex items-center justify-end" aria-label={`Tampon ${rubberStamp.label}`}>
             <div
-              data-testid={`invoice-rubber-stamp-${rubberStamp.variant}`}
-              style={{
-                borderColor: rubberStamp.hex,
-                backgroundColor:
-                  rubberStamp.variant === 'paid'
-                    ? 'rgba(29, 78, 216, 0.045)'
-                    : 'rgba(220, 38, 38, 0.045)',
-                transform: 'rotate(-11deg)',
-              }}
-              className="inline-flex items-center justify-center rounded-[10px] border-[3.5px] p-[3px] opacity-85 select-none pointer-events-none"
+              style={{ transform: 'rotate(-11deg)' }}
+              className="inline-flex flex-col items-center select-none pointer-events-none"
             >
               <div
+                data-testid={`invoice-rubber-stamp-${rubberStamp.variant}`}
                 style={{
                   borderColor: rubberStamp.hex,
-                  color: rubberStamp.hex,
-                }}
-                className={`rounded-[6px] border-[1.25px] flex items-center justify-center ${
-                  rubberStamp.variant === 'paid' ? 'px-5 py-2' : 'px-4 py-2'
-                }`}
-              >
-                <span
-                  className={`font-display font-extrabold uppercase whitespace-nowrap leading-none ${
+                  backgroundColor:
                     rubberStamp.variant === 'paid'
-                      ? 'text-[26px] tracking-[0.18em] pl-[0.18em]'
-                      : 'text-[20px] tracking-[0.12em] pl-[0.12em]'
+                      ? 'rgba(29, 78, 216, 0.045)'
+                      : 'rgba(220, 38, 38, 0.045)',
+                }}
+                className="inline-flex items-center justify-center rounded-[10px] border-[3.5px] p-[3px] opacity-85"
+              >
+                <div
+                  style={{
+                    borderColor: rubberStamp.hex,
+                    color: rubberStamp.hex,
+                  }}
+                  className={`rounded-[6px] border-[1.25px] flex items-center justify-center ${
+                    rubberStamp.variant === 'paid' ? 'px-5 py-2' : 'px-4 py-2'
                   }`}
                 >
-                  {rubberStamp.label}
-                </span>
+                  <span
+                    className={`font-display font-extrabold uppercase whitespace-nowrap leading-none ${
+                      rubberStamp.variant === 'paid'
+                        ? 'text-[26px] tracking-[0.18em] pl-[0.18em]'
+                        : 'text-[20px] tracking-[0.12em] pl-[0.12em]'
+                    }`}
+                  >
+                    {rubberStamp.label}
+                  </span>
+                </div>
               </div>
+              {rubberStampSubLabel && (
+                <span
+                  data-testid={`invoice-rubber-stamp-sublabel-${rubberStamp.variant}`}
+                  style={{
+                    color: rubberStamp.hex,
+                    fontFamily: '"Courier New", Courier, "Liberation Mono", ui-monospace, monospace',
+                  }}
+                  className="mt-1.5 font-bold uppercase whitespace-nowrap leading-none text-[11px] tracking-[0.14em] opacity-85"
+                >
+                  {rubberStampSubLabel}
+                </span>
+              )}
             </div>
           </div>
         )}
@@ -593,10 +622,8 @@ export const A4DocumentSheet = forwardRef<A4DocumentSheetHandle, A4DocumentData>
             <p className="text-slate-600">À l&apos;attention de : {contact.fullName}</p>
           )}
           {clientAddressLine && <p>{clientAddressLine}</p>}
-          {clientFiscal.lines.map((line) => (
-            <p key={line.label}>
-              {line.label}: {line.value}
-            </p>
+          {clientFiscalLines.map((line) => (
+            <p key={line}>{line}</p>
           ))}
           <p>Téléphone : {company?.phone || contact?.phone || ''}</p>
           <p>Mail : {company?.email || contact?.email || ''}</p>

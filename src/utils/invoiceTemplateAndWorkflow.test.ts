@@ -11,8 +11,16 @@ import {
   canValidateInvoices,
   computeEuroConversion,
   extractMaxSequenceForPrefix,
+  formatFiscalPairLines,
+  formatNif,
+  formatRcsDisplay,
+  formatRcsInput,
+  formatStat,
+  getDocumentClientFiscalDisplayLines,
   getEffectiveInvoiceApprovalStatus,
   getInvoiceRubberStampSpec,
+  getInvoiceRubberStampSubLabel,
+  getLatestPaymentDateForInvoice,
   isInvoiceApproved,
   isNotificationUnreadByUser,
   isNotificationVisibleToUser,
@@ -771,3 +779,241 @@ test('PDF rubber stamp centers PAYÉ and EN RETARD along the 11-degree stamp axi
     assert.ok(txPt < 450, `Expected rotated left baseline tx (${txPt.toFixed(2)})`);
   }
 });
+
+test('formatNif, formatStat, formatRcsInput, and formatRcsDisplay normalize glued pasted fiscal numbers', () => {
+  assert.equal(formatNif('4001829301'), '4001 829 301');
+  assert.equal(formatNif('  4001-829-301 '), '4001 829 301');
+  assert.equal(formatNif(''), '');
+
+  // 16-digit STAT: XXXXX XX XXX X XXXXX
+  assert.equal(formatStat('4521011202010452'), '45210 11 202 0 10452');
+  // 17-digit STAT: XXXXX XX XXXX X XXXXX
+  assert.equal(formatStat('45210112020010452'), '45210 11 2020 0 10452');
+  assert.equal(formatStat('45210 11 2020 0 10452'), '45210 11 2020 0 10452');
+
+  // RCS glued input & pasted prefixes
+  assert.equal(formatRcsInput('2020b01045'), '2020 B 01045');
+  assert.equal(formatRcsInput('RCS: 2020B01045'), '2020 B 01045');
+  assert.equal(formatRcsInput('2020 ', { preserveTrailingSpace: true }), '2020 ');
+  assert.equal(formatRcsDisplay('RCS Antananarivo 2020B01045'), 'Antananarivo 2020 B 01045');
+  assert.equal(formatRcsDisplay('2020b01045'), '2020 B 01045');
+
+  assert.deepEqual(
+    formatFiscalPairLines({
+      nif: '4001829301',
+      stat: '4521011202010452',
+      rcs: '2020b01045',
+    }),
+    ['NIF: 4001 829 301 | STAT: 45210 11 202 0 10452', 'RCS: 2020 B 01045']
+  );
+
+  assert.deepEqual(
+    getDocumentClientFiscalDisplayLines(
+      {
+        legalName: 'Client SARL',
+        nif: '5002938471',
+        stat: '8559022201920194',
+        rcs: '2019B02019',
+      },
+      null
+    ),
+    ['NIF: 5002 938 471 | STAT: 85590 22 201 9 20194', 'RCS: 2019 B 02019']
+  );
+
+  assert.deepEqual(
+    getDocumentClientFiscalDisplayLines(null, { cin: '101 251 004 812' }),
+    ['CIN: 101 251 004 812']
+  );
+});
+
+test('getInvoiceRubberStampSubLabel formats payment date and overdue duration accurately', () => {
+  const latest = getLatestPaymentDateForInvoice('inv-1', [
+    { invoiceId: 'inv-1', paymentDate: '2026-11-02', createdAt: '2026-11-02T09:00:00Z' },
+    { invoiceId: 'inv-1', paymentDate: '2026-11-05', createdAt: '2026-11-05T14:00:00Z' },
+    { invoiceId: 'inv-2', paymentDate: '2026-12-01', createdAt: '2026-12-01T10:00:00Z' },
+  ]);
+  assert.equal(latest, '2026-11-05');
+
+  assert.equal(
+    getInvoiceRubberStampSubLabel({
+      kind: 'invoice',
+      invoiceStatus: 'Payée',
+      paymentDate: latest,
+      dueDate: '2026-11-15',
+    }),
+    'LE 05/11/2026'
+  );
+  assert.equal(
+    getInvoiceRubberStampSubLabel({
+      kind: 'invoice',
+      invoiceStatus: 'Payée',
+      paymentDate: undefined,
+      dueDate: '2026-11-15',
+    }),
+    null
+  );
+  assert.equal(
+    getInvoiceRubberStampSubLabel({
+      kind: 'invoice',
+      invoiceStatus: 'En retard',
+      dueDate: '2026-11-15',
+      referenceDateIso: '2026-11-16T08:00:00Z',
+    }),
+    'RETARD : 1 JOUR'
+  );
+  assert.equal(
+    getInvoiceRubberStampSubLabel({
+      kind: 'invoice',
+      invoiceStatus: 'En retard',
+      dueDate: '2026-11-15',
+      referenceDateIso: '2026-11-20T08:00:00Z',
+    }),
+    'RETARD : 5 JOURS'
+  );
+  assert.equal(
+    getInvoiceRubberStampSubLabel({
+      kind: 'quote',
+      invoiceStatus: 'Payée',
+      paymentDate: '2026-11-05',
+    }),
+    null
+  );
+});
+
+test('buildArenaA4Pdf renders 2-line formatted fiscal lines and Courier tampon dateur sub-label under rubber stamps', async () => {
+  const { jsPDF } = await import('jspdf');
+  const { buildArenaA4Pdf } = await import('./pdfExport');
+  const drawnTexts: string[] = [];
+  const apiEvents = (jsPDF as unknown as {
+    API: { events: Array<[string, (...args: unknown[]) => void]> };
+  }).API.events;
+  const hook: [string, (...args: unknown[]) => void] = [
+    'initialized',
+    function onInit(this: InstanceType<typeof jsPDF>) {
+      const origText = this.text.bind(this);
+      this.text = function patchedText(
+        text: string | string[],
+        x: number,
+        y: number,
+        options?: Parameters<typeof origText>[3],
+        transform?: Parameters<typeof origText>[4]
+      ) {
+        if (Array.isArray(text)) {
+          drawnTexts.push(...text.map(String));
+        } else if (typeof text === 'string') {
+          drawnTexts.push(text);
+        }
+        return origText(text, x, y, options, transform);
+      } as typeof origText;
+    },
+  ];
+  apiEvents.push(hook);
+
+  try {
+    const ctx = {
+      entity: {
+        id: 'arena-business-center',
+        name: 'Arena Business Center',
+        slug: 'arena-business-center',
+        description: 'Domiciliation & Bureaux',
+        color: '#001387',
+        active: true,
+        createdAt: '2026-01-01',
+        updatedAt: '2026-01-01',
+      },
+      legal: {
+        id: 'leg-abc',
+        entityId: 'arena-business-center',
+        entityCode: 'ABC',
+        legalName: 'ARENA BUSINESS CENTER SARL',
+        nif: '4001829301',
+        stat: '4521011202010452',
+        rcs: '2020B01045',
+        address: 'Antananarivo 101',
+        phone: '+261 34 00 000 00',
+        email: 'contact@abc.test',
+        paymentTerms: 'Paiement à réception.',
+        defaultLegalMentions: 'TVA non applicable',
+        bankAccountHolder: 'ARENA BUSINESS CENTER SARL',
+        bankName: 'BNI Madagascar',
+        iban: 'MG460000500001',
+        bic: 'BNIMGXXX',
+        updatedAt: '2026-01-01',
+      },
+      company: {
+        id: 'comp-client',
+        legalName: 'Client Test',
+        tradeName: 'Client Test',
+        legalStatus: 'SARL',
+        nif: '5002938471',
+        stat: '8559022201920194',
+        rcs: '2019B02019',
+        address: 'Rue Test',
+        city: 'Antananarivo',
+        country: 'Madagascar',
+        phone: '0340000000',
+        whatsapp: '',
+        email: 'client@test.mg',
+        website: '',
+        primaryContactId: '',
+        tags: [],
+        notes: '',
+        isVip: false,
+        createdAt: '2026-01-01',
+        updatedAt: '2026-01-01',
+      },
+    };
+
+    const paidRes = await buildArenaA4Pdf(
+      {
+        kind: 'invoice',
+        documentNumber: 'FAC-ABC-2026-0301',
+        entityId: 'arena-business-center',
+        issueDate: '2026-11-01',
+        secondaryDate: '2026-11-15',
+        currency: 'MGA',
+        subtotal: 1000000,
+        total: 1000000,
+        invoiceStatus: 'Payée',
+        paymentDate: '2026-11-05',
+        items: [{ label: 'Prestation', quantity: 1, unitPrice: 1000000, lineTotal: 1000000 }],
+      },
+      ctx
+    );
+    const paidContent = (paidRes.doc.internal.pages as unknown as Record<number, string[]>)[1].join('\n');
+    assert.ok(paidContent.includes('LE 05/11/2026'), 'Expected payment date sub-label in PDF stream');
+    assert.ok(
+      drawnTexts.includes('NIF: 4001 829 301 | STAT: 45210 11 202 0 10452'),
+      'Expected formatted 2-line sender NIF|STAT in PDF'
+    );
+    assert.ok(drawnTexts.includes('RCS: 2020 B 01045'), 'Expected formatted sender RCS in PDF');
+    assert.ok(
+      drawnTexts.includes('NIF: 5002 938 471 | STAT: 85590 22 201 9 20194'),
+      'Expected formatted 2-line recipient NIF|STAT in PDF'
+    );
+    assert.ok(drawnTexts.includes('RCS: 2019 B 02019'), 'Expected formatted recipient RCS in PDF');
+
+    const overdueRes = await buildArenaA4Pdf(
+      {
+        kind: 'invoice',
+        documentNumber: 'FAC-ABC-2026-0302',
+        entityId: 'arena-business-center',
+        issueDate: '2026-11-01',
+        secondaryDate: '2026-11-15',
+        currency: 'MGA',
+        subtotal: 1000000,
+        total: 1000000,
+        invoiceStatus: 'En retard',
+        referenceDateIso: '2026-11-22T10:00:00Z',
+        items: [{ label: 'Prestation', quantity: 1, unitPrice: 1000000, lineTotal: 1000000 }],
+      },
+      ctx
+    );
+    const overdueContent = (overdueRes.doc.internal.pages as unknown as Record<number, string[]>)[1].join('\n');
+    assert.ok(overdueContent.includes('RETARD : 7 JOURS'), 'Expected overdue duration sub-label in PDF stream');
+  } finally {
+    const idx = apiEvents.indexOf(hook);
+    if (idx !== -1) apiEvents.splice(idx, 1);
+  }
+});
+
