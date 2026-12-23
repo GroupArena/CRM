@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, CreditCard, Banknote, Receipt } from 'lucide-react';
+import { Plus, CreditCard, Banknote, Receipt, Edit2 } from 'lucide-react';
 import { useCrm } from '../context/CrmContext';
 import { useAuth } from '../hooks/useAuth';
-import { PAYMENT_METHODS, type PaymentMethod } from '../types';
+import { PAYMENT_METHODS, type Payment, type PaymentMethod } from '../types';
 import { EmptyState } from '../components/ui/EmptyState';
 import { PaymentFormModal } from '../components/crm/PaymentFormModal';
 import { formatCurrency, formatDateFr } from '../utils/crmLogic';
-import { formatCompanyRecipientName } from '../utils/billingLogic';
+import { canEditPayments, formatCompanyRecipientName } from '../utils/billingLogic';
 
 export function PaymentsPage() {
   const {
@@ -19,11 +19,13 @@ export function PaymentsPage() {
     users,
     globalSearch,
   } = useCrm();
-  const { canWriteCrm } = useAuth();
+  const { canWriteCrm, user } = useAuth();
+  const canEditPayment = canEditPayments(user);
 
   const [entityFilter, setEntityFilter] = useState('all');
   const [methodFilter, setMethodFilter] = useState<PaymentMethod | 'all'>('all');
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
 
   const filteredPayments = useMemo(() => {
     const q = globalSearch.trim().toLowerCase();
@@ -86,7 +88,10 @@ export function PaymentsPage() {
         {canWriteCrm && (
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={() => {
+              setEditingPayment(null);
+              setModalOpen(true);
+            }}
             className="inline-flex h-9 items-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-medium text-white hover:bg-emerald-700 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
@@ -175,6 +180,9 @@ export function PaymentsPage() {
                   <th className="py-3 px-4">Référence</th>
                   <th className="py-3 px-4">Enregistré par</th>
                   <th className="py-3 px-4 text-right">Montant</th>
+                  {canEditPayment && (
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
@@ -231,6 +239,22 @@ export function PaymentsPage() {
                       <td className="py-3 px-4 text-right font-sans tabular-nums font-bold text-emerald-700 whitespace-nowrap">
                         {formatCurrency(pay.amount, inv?.currency || 'MGA')}
                       </td>
+                      {canEditPayment && (
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPayment(pay);
+                              setModalOpen(true);
+                            }}
+                            title="Modifier ce paiement"
+                            aria-label={`Modifier le paiement ${pay.reference || pay.id}`}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -240,7 +264,14 @@ export function PaymentsPage() {
         </div>
       )}
 
-      <PaymentFormModal open={modalOpen} onClose={() => setModalOpen(false)} />
+      <PaymentFormModal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingPayment(null);
+        }}
+        initialPayment={editingPayment}
+      />
     </div>
   );
 }

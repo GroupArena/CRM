@@ -1155,7 +1155,15 @@ service cloud.firestore {
         && hasEntityAccess(incoming().entityId)
         && exists(/databases/$(database)/documents/invoices/$(incoming().invoiceId))
         && get(/databases/$(database)/documents/invoices/$(incoming().invoiceId)).data.entityId == incoming().entityId;
-      allow update: if false;
+      allow update: if isSuperAdmin() && isValidId(paymentId) && isValidPayment(incoming())
+        && incoming().id == existing().id
+        && incoming().invoiceId == existing().invoiceId
+        && incoming().entityId == existing().entityId
+        && incoming().amount == existing().amount
+        && incoming().recordedByUid == existing().recordedByUid
+        && incoming().createdAt == existing().createdAt
+        && exists(/databases/$(database)/documents/invoices/$(existing().invoiceId))
+        && get(/databases/$(database)/documents/invoices/$(existing().invoiceId)).data.entityId == existing().entityId;
       allow delete: if isSuperAdmin() && isValidId(paymentId);
     }
 

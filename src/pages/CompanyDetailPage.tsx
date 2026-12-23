@@ -12,8 +12,16 @@ import {
 import { ClientHistoryTimeline } from '../components/crm/ClientHistoryTimeline';
 import { CompanyFormModal } from '../components/crm/CompanyFormModal';
 import { ContactFormModal } from '../components/crm/ContactFormModal';
+import { PaymentFormModal } from '../components/crm/PaymentFormModal';
+import type { Payment } from '../types';
 import { formatCurrency, formatDateFr } from '../utils/crmLogic';
-import { formatInlineAddress, formatNif, formatRcsDisplay, formatStat } from '../utils/billingLogic';
+import {
+  canEditPayments,
+  formatInlineAddress,
+  formatNif,
+  formatRcsDisplay,
+  formatStat,
+} from '../utils/billingLogic';
 
 type CompanyTab = 'history' | 'contacts' | 'opportunities' | 'quotes' | 'invoices' | 'payments';
 
@@ -29,11 +37,13 @@ export function CompanyDetailPage() {
     entities,
     updateCompany,
   } = useCrm();
-  const { canWriteCrm } = useAuth();
+  const { canWriteCrm, user } = useAuth();
+  const canEditPayment = canEditPayments(user);
 
   const [tab, setTab] = useState<CompanyTab>('history');
   const [editOpen, setEditOpen] = useState(false);
   const [contactOpen, setContactOpen] = useState(false);
+  const [editingPayment, setEditingPayment] = useState<Payment | null>(null);
 
   const company = companies.find((c) => c.id === id);
 
@@ -308,9 +318,25 @@ export function CompanyDetailPage() {
                       {getEntityName(pay.entityId)} · Le {formatDateFr(pay.paymentDate)}
                     </p>
                   </div>
-                  <span className="font-sans tabular-nums text-sm font-semibold text-emerald-700">
-                    {formatCurrency(pay.amount)}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-sans tabular-nums text-sm font-semibold text-emerald-700">
+                      {formatCurrency(
+                        pay.amount,
+                        companyInvoices.find((i) => i.id === pay.invoiceId)?.currency || 'MGA'
+                      )}
+                    </span>
+                    {canEditPayment && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingPayment(pay)}
+                        title="Modifier ce paiement"
+                        aria-label={`Modifier le paiement ${pay.reference || pay.id}`}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                      >
+                        <Edit2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>
@@ -328,6 +354,12 @@ export function CompanyDetailPage() {
         open={contactOpen}
         onClose={() => setContactOpen(false)}
         defaultCompanyId={company.id}
+      />
+
+      <PaymentFormModal
+        open={Boolean(editingPayment)}
+        onClose={() => setEditingPayment(null)}
+        initialPayment={editingPayment}
       />
     </div>
   );

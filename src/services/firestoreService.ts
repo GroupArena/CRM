@@ -892,6 +892,23 @@ export async function recordPaymentAndUpdateInvoice(
   }
 }
 
+export async function updatePaymentAndInvoice(
+  payment: Pick<Payment, 'id' | 'paymentDate' | 'paymentMethod' | 'reference' | 'notes'>
+): Promise<void> {
+  if (!db) throw new Error('Firestore non initialisé.');
+  try {
+    const payRef = doc(db, 'payments', payment.id);
+    await updateDoc(payRef, {
+      paymentDate: payment.paymentDate,
+      paymentMethod: payment.paymentMethod,
+      reference: payment.reference,
+      notes: payment.notes,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `payments/${payment.id}`);
+  }
+}
+
 async function commitBatchOps(
   ops: Array<(batch: ReturnType<typeof writeBatch>) => void>
 ): Promise<void> {

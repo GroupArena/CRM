@@ -1007,6 +1007,8 @@ export const QUOTE_DELETE_DENIED_MESSAGE =
   'Seul un Super Admin actif peut supprimer un devis.';
 export const INVOICE_DELETE_DENIED_MESSAGE =
   'Seul un Super Admin actif peut supprimer une facture.';
+export const PAYMENT_UPDATE_DENIED_MESSAGE =
+  'Seul un Super Admin actif peut modifier un paiement.';
 
 export function canDeleteQuotes(
   user: Pick<UserProfile, 'role' | 'active'> | null | undefined
@@ -1018,6 +1020,47 @@ export function canDeleteInvoices(
   user: Pick<UserProfile, 'role' | 'active'> | null | undefined
 ): boolean {
   return Boolean(user && user.active && user.role === 'super_admin');
+}
+
+export function canEditPayments(
+  user: Pick<UserProfile, 'role' | 'active'> | null | undefined
+): boolean {
+  return Boolean(user && user.active && user.role === 'super_admin');
+}
+
+export function validatePaymentMutationInput(input: {
+  amount: number;
+  paymentDate: string;
+  paymentMethod: string;
+  reference?: string;
+  notes?: string;
+}): string | null {
+  const numAmount = Number(input.amount);
+  if (!Number.isFinite(numAmount) || numAmount <= 0) {
+    return 'Le montant du règlement doit être strictement positif.';
+  }
+  const dateStr = (input.paymentDate ?? '').trim();
+  if (!dateStr || dateStr.length > 40) {
+    return 'La date de paiement est obligatoire.';
+  }
+  const allowedMethods = new Set([
+    'Espèces',
+    'Virement',
+    'Chèque',
+    'Carte',
+    'Mobile Money',
+    'Autre',
+  ]);
+  if (!allowedMethods.has(input.paymentMethod)) {
+    return 'Le mode de paiement sélectionné est invalide.';
+  }
+  if ((input.reference ?? '').trim().length > 120) {
+    return 'La référence ne peut pas dépasser 120 caractères.';
+  }
+  if ((input.notes ?? '').trim().length > 1000) {
+    return 'Les notes ne peuvent pas dépasser 1000 caractères.';
+  }
+  return null;
 }
 
 export function requiresSuperAdminValidation(

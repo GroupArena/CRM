@@ -122,6 +122,7 @@ import {
   ensureUserProfile,
   markNotificationReadDoc,
   recordPaymentAndUpdateInvoice,
+  updatePaymentAndInvoice,
   renameProductCatalogFieldDoc,
   saveActionDoc,
   saveCompanyDoc,
@@ -188,6 +189,7 @@ import {
   buildQuoteDeletionPlan,
   canDeleteInvoices,
   canDeleteQuotes,
+  canEditPayments,
   canValidateInvoices,
   computeDocumentTotals,
   computeInvoiceTotals,
@@ -204,11 +206,14 @@ import {
   isNotificationVisibleToUser,
   mergeCompanyRecords,
   mergeContactRecords,
+  PAYMENT_UPDATE_DENIED_MESSAGE,
   QUOTE_DELETE_DENIED_MESSAGE,
   recalculateInvoiceWithPayments,
   removeManagedCatalogValue,
   renameManagedCatalogValue,
   requiresSuperAdminValidation,
+  roundCurrency,
+  validatePaymentMutationInput,
   type LineInput,
 } from '../utils/billingLogic';
 
@@ -257,6 +262,13 @@ export interface InvoiceInputPayload {
 export interface PaymentInputPayload {
   invoiceId: string;
   amount: number;
+  paymentDate: string;
+  paymentMethod: PaymentMethod;
+  reference: string;
+  notes: string;
+}
+
+export interface UpdatePaymentPayload {
   paymentDate: string;
   paymentMethod: PaymentMethod;
   reference: string;
@@ -412,6 +424,7 @@ interface CrmContextValue {
   approveInvoice: (invoiceId: string) => Promise<void>;
   rejectInvoice: (invoiceId: string, reason: string) => Promise<void>;
   recordPayment: (payload: PaymentInputPayload) => Promise<Payment | null>;
+  updatePayment: (paymentId: string, payload: UpdatePaymentPayload) => Promise<Payment | null>;
   // Support, Satisfaction, Settings
   saveComplaint: (complaint: Complaint, isNew: boolean) => Promise<void>;
   saveServiceRequest: (sr: ServiceRequest, isNew: boolean) => Promise<void>;
@@ -3189,6 +3202,73 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     return payment;
   };
 
+  const updatePayment = async (
+    paymentId: string,
+    payload: UpdatePaymentPayload
+  ): Promise<Payment | null> => {
+    if (!canEditPayments(currentUser)) {
+      addToast({
+        type: 'error',
+        title: 'Action réservée aux Super Admins',
+        description: PAYMENT_UPDATE_DENIED_MESSAGE,
+      });
+      throw new Error(PAYMENT_UPDATE_DENIED_MESSAGE);
+    }
+
+    const existingPayment = payments.find((p) => p.id === paymentId);
+    if (!existingPayment) {
+      throw new Error('Paiement introuvable.');
+    }
+    const invoice = invoices.find((i) => i.id === existingPayment.invoiceId);
+    if (!invoice) {
+      throw new Error('Facture associée introuvable.');
+    }
+
+    const validationError = validatePaymentMutationInput({
+      amount: existingPayment.amount,
+      paymentDate: payload.paymentDate,
+      paymentMethod: payload.paymentMethod,
+      reference: payload.reference,
+      notes: payload.notes,
+    });
+    if (validationError) {
+      throw new Error(validationError);
+    }
+
+    const updatedPayment: Payment = {
+      ...existingPayment,
+      paymentDate: payload.paymentDate.trim().slice(0, 40),
+      paymentMethod: payload.paymentMethod,
+      reference: (payload.reference ?? '').trim().slice(0, 120),
+      notes: (payload.notes ?? '').trim().slice(0, 1000),
+    };
+
+    if (authMode === 'demo') {
+      persistDemoState((prev) => ({
+        ...prev,
+        payments: prev.payments.map((p) =>
+          p.id === updatedPayment.id ? updatedPayment : p
+        ),
+      }));
+    } else {
+      await updatePaymentAndInvoice(updatedPayment);
+    }
+
+    await recordLog(
+      invoice.entityId,
+      'payment_updated',
+      'contact',
+      invoice.contactId,
+      `Paiement ${updatedPayment.id} modifié sur ${invoice.invoiceNumber} (${updatedPayment.paymentMethod}, ${updatedPayment.paymentDate}, réf. ${updatedPayment.reference || '—'}).`
+    );
+    addToast({
+      type: 'success',
+      title: 'Paiement modifié',
+      description: `Informations mises à jour sur ${invoice.invoiceNumber}`,
+    });
+    return updatedPayment;
+  };
+
   // --- Complaints, Service Requests, Satisfaction, Integrations, Legal, Settings ---
   const saveComplaint = async (complaint: Complaint, isNew: boolean) => {
     const now = new Date().toISOString();
@@ -4499,6 +4579,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
         approveInvoice,
         rejectInvoice,
         recordPayment,
+        updatePayment,
         saveComplaint,
         saveServiceRequest,
         saveSatisfactionSurvey,

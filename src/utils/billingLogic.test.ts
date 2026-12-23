@@ -13,6 +13,7 @@ import {
   buildUnifiedClientHistory,
   canDeleteInvoices,
   canDeleteQuotes,
+  canEditPayments,
   computeDocumentTotals,
   computeFinanceKpis,
   computeInvoiceTotals,
@@ -66,6 +67,7 @@ import {
   sanitizeQuoteForWrite,
   sanitizeQuoteItemForWrite,
   shouldRenderStampAndSignature,
+  validatePaymentMutationInput,
   validateProductInput,
 } from './billingLogic';
 import type {
@@ -2052,4 +2054,134 @@ test('diagnoseInvoiceWritePayloadsForRules identifies legacy quote field gaps, s
   assert.match(fp, /testDevisUpdate=ok/);
   assert.match(fp, /trace=invCreate=ok/);
 });
+
+test('Only active super_admin users are authorized to edit payments', () => {
+  assert.equal(canEditPayments({ role: 'super_admin', active: true }), true);
+  assert.equal(canEditPayments({ role: 'super_admin', active: false }), false);
+  for (const role of ['entity_admin', 'manager', 'sales', 'reader'] as const) {
+    assert.equal(canEditPayments({ role, active: true }), false);
+  }
+  assert.equal(canEditPayments(null), false);
+  assert.equal(canEditPayments(undefined), false);
+});
+
+test('validatePaymentMutationInput enforces amount, date, method, and blueprint length limits', () => {
+  assert.equal(
+    validatePaymentMutationInput({
+      amount: 250000,
+      paymentDate: '2026-12-20',
+      paymentMethod: 'Virement',
+      reference: 'VIR-2026-001',
+      notes: 'Règlement vérifié',
+    }),
+    null
+  );
+
+  assert.ok(
+    validatePaymentMutationInput({
+      amount: 0,
+      paymentDate: '2026-12-20',
+      paymentMethod: 'Virement',
+    })
+  );
+  assert.ok(
+    validatePaymentMutationInput({
+      amount: -500,
+      paymentDate: '2026-12-20',
+      paymentMethod: 'Virement',
+    })
+  );
+  assert.ok(
+    validatePaymentMutationInput({
+      amount: Number.NaN,
+      paymentDate: '2026-12-20',
+      paymentMethod: 'Virement',
+    })
+  );
+  assert.ok(
+    validatePaymentMutationInput({
+      amount: 1000,
+      paymentDate: '   ',
+      paymentMethod: 'Virement',
+    })
+  );
+  assert.ok(
+    validatePaymentMutationInput({
+      amount: 1000,
+      paymentDate: '2026-12-20',
+      paymentMethod: 'Crypto',
+    })
+  );
+  assert.ok(
+    validatePaymentMutationInput({
+      amount: 1000,
+      paymentDate: '2026-12-20',
+      paymentMethod: 'Virement',
+      reference: 'R'.repeat(121),
+    })
+  );
+  assert.ok(
+    validatePaymentMutationInput({
+      amount: 1000,
+      paymentDate: '2026-12-20',
+      paymentMethod: 'Virement',
+      notes: 'N'.repeat(1001),
+    })
+  );
+});
+
+test('Editing a payment recalculates invoice paidAmount, remainingAmount, and status', () => {
+  const paidInvoice: Invoice = {
+    id: 'inv-edit-pay',
+    entityId: 'arena-business-center',
+    contactId: 'ct-1',
+    companyId: 'comp-1',
+    invoiceNumber: 'FAC-ABC-2026-0099',
+    status: 'Payée',
+    issueDate: '2026-11-01',
+    dueDate: '2026-12-30',
+    currency: 'MGA',
+    subtotal: 1000000,
+    vatAmount: 0,
+    total: 1000000,
+    paidAmount: 1000000,
+    remainingAmount: 0,
+    legalMentions: '',
+    notes: '',
+    createdByUid: 'u1',
+    createdAt: '2026-11-01T10:00:00Z',
+    updatedAt: '2026-11-10T10:00:00Z',
+  };
+
+  const editedToPartial: Payment[] = [
+    {
+      id: 'pay-edit-1',
+      invoiceId: 'inv-edit-pay',
+      entityId: 'arena-business-center',
+      amount: 600000,
+      paymentDate: '2026-11-10',
+      paymentMethod: 'Mobile Money',
+      reference: 'MM-123',
+      recordedByUid: 'u1',
+      notes: 'Montant corrigé',
+      createdAt: '2026-11-10T10:00:00Z',
+    },
+  ];
+  const partialInv = recalculateInvoiceWithPayments(paidInvoice, editedToPartial, '2026-12-20');
+  assert.equal(partialInv.paidAmount, 600000);
+  assert.equal(partialInv.remainingAmount, 400000);
+  assert.equal(partialInv.status, 'Payée partiellement');
+
+  const editedBackToFull: Payment[] = [
+    {
+      ...editedToPartial[0],
+      amount: 1000000,
+    },
+  ];
+  const fullInv = recalculateInvoiceWithPayments(partialInv, editedBackToFull, '2026-12-20');
+  assert.equal(fullInv.paidAmount, 1000000);
+  assert.equal(fullInv.remainingAmount, 0);
+  assert.equal(fullInv.status, 'Payée');
+});
+
 
