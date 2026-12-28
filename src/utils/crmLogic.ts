@@ -848,11 +848,41 @@ export function diagnoseProspectWriteForRules(params: {
       reasons.push(`Champ non autorisé par les règles Firestore : « ${key} ».`);
     }
   }
+  if (typeof payload.id !== 'string' || !FIRESTORE_ID_RE.test(payload.id) || payload.id.length > 128) {
+    reasons.push(`Champ id invalide : « ${String(payload.id)} ».`);
+  }
   if (typeof payload.ownerUid !== 'string' || !FIRESTORE_ID_RE.test(payload.ownerUid) || payload.ownerUid.length > 128) {
     reasons.push(`Champ ownerUid invalide : « ${String(payload.ownerUid)} ».`);
   }
-  if (typeof payload.primaryEntityId !== 'string' || !FIRESTORE_ID_RE.test(payload.primaryEntityId)) {
+  if (typeof payload.primaryEntityId !== 'string' || !FIRESTORE_ID_RE.test(payload.primaryEntityId) || payload.primaryEntityId.length > 128) {
     reasons.push(`Champ primaryEntityId invalide : « ${String(payload.primaryEntityId)} ».`);
+  }
+  const stringBounds: Array<[string, number, number]> = [
+    ['firstName', 1, 100],
+    ['lastName', 1, 100],
+    ['companyName', 0, 160],
+    ['email', 0, 200],
+    ['phone', 0, 40],
+    ['mobile', 0, 40],
+    ['source', 0, 100],
+    ['notes', 0, 5000],
+    ['address', 0, 300],
+    ['city', 0, 120],
+    ['country', 0, 120],
+    ['gdprConsentDate', 0, 40],
+    ['nextActionDate', 0, 40],
+    ['nextActionType', 0, 60],
+    ['contactId', 0, 128],
+    ['companyId', 0, 128],
+  ];
+  for (const [field, minLen, maxLen] of stringBounds) {
+    if (!(field in payload)) continue;
+    const val = payload[field];
+    if (typeof val !== 'string' || val.length < minLen || val.length > maxLen) {
+      reasons.push(
+        `Champ « ${field} » hors limites (${typeof val === 'string' ? val.length : typeof val}, attendu ${minLen}..${maxLen}).`
+      );
+    }
   }
   if (typeof payload.status !== 'string' || !PROSPECT_ALLOWED_STATUSES.has(payload.status)) {
     reasons.push(`Statut prospect invalide : « ${String(payload.status)} ».`);
@@ -866,14 +896,64 @@ export function diagnoseProspectWriteForRules(params: {
   if (typeof payload.estimatedValue !== 'number' || !Number.isFinite(payload.estimatedValue) || payload.estimatedValue < 0) {
     reasons.push(`Valeur estimée invalide : ${String(payload.estimatedValue)}.`);
   }
-  if (Array.isArray(payload.tags) && payload.tags.length > 15) {
-    reasons.push(`Trop de tags (${payload.tags.length}, max 15).`);
+  if (Array.isArray(payload.tags)) {
+    if (payload.tags.length > 15) {
+      reasons.push(`Trop de tags (${payload.tags.length}, max 15).`);
+    } else if (payload.tags.length > 0 && typeof payload.tags[0] !== 'string') {
+      reasons.push('Type invalide dans tags[0].');
+    }
   }
-  if (Array.isArray(payload.sharedEntityIds) && payload.sharedEntityIds.length > 10) {
-    reasons.push(`Trop d'entités partagées (${payload.sharedEntityIds.length}, max 10).`);
+  if (Array.isArray(payload.sharedEntityIds)) {
+    if (payload.sharedEntityIds.length > 10) {
+      reasons.push(`Trop d'entités partagées (${payload.sharedEntityIds.length}, max 10).`);
+    } else if (payload.sharedEntityIds.length > 0 && typeof payload.sharedEntityIds[0] !== 'string') {
+      reasons.push('Type invalide dans sharedEntityIds[0].');
+    }
   }
 
   return reasons;
+}
+
+export function buildProspectWriteDiagnosticFingerprint(params: {
+  payload: Record<string, unknown>;
+  isNew: boolean;
+  authUid?: string | null;
+  emailVerified?: boolean | null;
+  tokenEmailVerified?: boolean | null;
+  tokenReadError?: string | null;
+  userDoc?: Record<string, unknown> | null;
+}): string {
+  const {
+    payload,
+    isNew,
+    authUid,
+    emailVerified,
+    tokenEmailVerified,
+    tokenReadError,
+    userDoc,
+  } = params;
+  const role = typeof userDoc?.role === 'string' ? userDoc.role : 'missing';
+  const active = userDoc ? String(userDoc.active) : 'missing';
+  const entityIds = Array.isArray(userDoc?.entityIds)
+    ? userDoc.entityIds.join('|')
+    : 'none';
+  const primaryEntityId = typeof payload.primaryEntityId === 'string' ? payload.primaryEntityId : '';
+  const strLen = (k: string) => (typeof payload[k] === 'string' ? (payload[k] as string).length : -1);
+  return [
+    `op=${isNew ? 'create' : 'update'}`,
+    `rôle=${role}`,
+    `active=${active}`,
+    `emailV=${String(emailVerified)}`,
+    `tokenEmailV=${String(tokenEmailVerified)}${tokenReadError ? `(${tokenReadError})` : ''}`,
+    `uidMatch=${String(payload.ownerUid === authUid)}`,
+    `entity=${primaryEntityId}`,
+    `userEntities=[${entityIds}]`,
+    `status=${String(payload.status)}`,
+    `priority=${String(payload.priority)}`,
+    `val=${String(payload.estimatedValue)}`,
+    `len(fn=${strLen('firstName')},ln=${strLen('lastName')},co=${strLen('companyName')},em=${strLen('email')},ph=${strLen('phone')},mo=${strLen('mobile')},ws=${strLen('website')},src=${strLen('source')},cty=${strLen('city')},ctr=${strLen('country')},nt=${strLen('notes')})`,
+    `keys=[${Object.keys(payload).sort().join(',')}]`,
+  ].join(', ');
 }
 
 export function validateActionInput(input: {

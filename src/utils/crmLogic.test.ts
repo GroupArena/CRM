@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildProspectWriteDiagnosticFingerprint,
   canCreateProductRecord,
   canDeleteProductRecord,
   canDeleteProspect,
@@ -739,6 +740,19 @@ test('validateProspectInput, sanitizeProspectForWrite, and diagnoseProspectWrite
     userDoc: { role: 'sales', active: true, entityIds: ['arena-business-center'] },
   });
   assert.deepEqual(okReasons, []);
+
+  const fp = buildProspectWriteDiagnosticFingerprint({
+    payload: clean,
+    isNew: true,
+    authUid: 'u-sales-1',
+    emailVerified: true,
+    tokenEmailVerified: true,
+    userDoc: { role: 'super_admin', active: true, entityIds: ['arena-business-center'] },
+  });
+  assert.match(fp, /rôle=super_admin/);
+  assert.match(fp, /tokenEmailV=true/);
+  assert.match(fp, /uidMatch=true/);
+  assert.match(fp, /ctr=10/);
 });
 
 

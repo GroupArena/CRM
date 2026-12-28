@@ -97,6 +97,7 @@ import {
   type ParsedCsvPackBundle,
 } from '../utils/formalitiesLogic';
 import {
+  buildProspectWriteDiagnosticFingerprint,
   diagnoseProspectWriteForRules,
   normalizeProductForWrite,
   resolveAuthorizedUserProfile,
@@ -1090,14 +1091,16 @@ export async function saveProspectDoc(
       }
 
       let tokenEmailVerified: boolean | null = null;
+      let tokenReadError: string | null = null;
       let userDocData: Record<string, unknown> | null | undefined;
       let userReadError: string | null = null;
       if (fbUser) {
         try {
           const tokenRes = await fbUser.getIdTokenResult();
           tokenEmailVerified = tokenRes.claims.email_verified === true;
-        } catch {
+        } catch (tErr) {
           tokenEmailVerified = null;
+          tokenReadError = tErr instanceof Error ? tErr.message : String(tErr);
         }
         try {
           const userSnap = await getDocFromServer(doc(db, 'users', fbUser.uid));
@@ -1119,6 +1122,17 @@ export async function saveProspectDoc(
       });
       if (reasons.length > 0) {
         detail = reasons.join(' ');
+      } else {
+        const fp = buildProspectWriteDiagnosticFingerprint({
+          payload: clean,
+          isNew,
+          authUid: fbUser?.uid ?? null,
+          emailVerified: fbUser?.emailVerified ?? null,
+          tokenEmailVerified,
+          tokenReadError,
+          userDoc: userDocData,
+        });
+        detail = `Base : ${activeFirebaseTarget.projectId} / ${activeFirebaseTarget.databaseId} (${activeFirebaseTarget.configSource}). [${fp}]`;
       }
     }
     handleFirestoreError(
