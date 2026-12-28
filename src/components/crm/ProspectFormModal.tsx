@@ -12,6 +12,7 @@ import {
 } from '../../types';
 import { isValidHttpUrl } from '../../utils/billingLogic';
 import { normalizeOptionalHttpUrl, validateProspectInput } from '../../utils/crmLogic';
+import { formatFirestoreActionErrorMessage } from '../../utils/firebaseErrors';
 
 interface ProspectFormModalProps {
   open: boolean;
@@ -34,10 +35,13 @@ export function ProspectFormModal({
   } = useCrm();
   const { user } = useAuth();
 
+  const isManagerPlus = Boolean(
+    user && ['super_admin', 'entity_admin', 'manager'].includes(user.role)
+  );
   const defaultEntity =
     selectedEntityId !== 'all'
       ? selectedEntityId
-      : authorizedEntities[0]?.id ?? 'arena-business-center';
+      : authorizedEntities[0]?.id ?? user?.entityIds?.[0] ?? '';
 
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -139,21 +143,32 @@ export function ProspectFormModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const numericVal = Number(estimatedValue) || 0;
+    const normalizedWebsite = normalizeOptionalHttpUrl(website);
+    if (!isValidHttpUrl(normalizedWebsite)) {
+      setErrorMsg("L'URL du site web doit commencer par http:// ou https://.");
+      return;
+    }
+    const cleanSharedEntities = sharedEntityIds.filter((id) => id !== primaryEntityId);
     const validationError = validateProspectInput({
       firstName,
       lastName,
       primaryEntityId,
+      companyName,
       email,
+      phone,
+      mobile,
+      website: normalizedWebsite,
+      source,
+      notes,
+      address,
+      city,
+      country,
       estimatedValue: numericVal,
+      tags: selectedTags,
+      sharedEntityIds: cleanSharedEntities,
     });
     if (validationError) {
       setErrorMsg(validationError);
-      return;
-    }
-
-    const normalizedWebsite = normalizeOptionalHttpUrl(website);
-    if (!isValidHttpUrl(normalizedWebsite)) {
-      setErrorMsg("L'URL du site web doit commencer par http:// ou https://.");
       return;
     }
 
@@ -172,7 +187,9 @@ export function ProspectFormModal({
         website: normalizedWebsite,
         status,
         source: source.trim(),
-        ownerUid: ownerUid || user?.uid || 'system',
+        ownerUid: !initialProspect && !isManagerPlus && user?.uid
+          ? user.uid
+          : ownerUid || user?.uid || 'system',
         tags: selectedTags,
         notes: notes.trim(),
         priority,
@@ -196,7 +213,7 @@ export function ProspectFormModal({
       onClose();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Erreur lors de l'enregistrement."
+        formatFirestoreActionErrorMessage(err, "Erreur lors de l'enregistrement.")
       );
     } finally {
       setSubmitting(false);
@@ -229,6 +246,7 @@ export function ProspectFormModal({
             <input
               id="prospect-firstName"
               type="text"
+              maxLength={100}
               value={firstName}
               onChange={(e) => setFirstName(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm focus:border-blue-600 focus:outline-none"
@@ -243,6 +261,7 @@ export function ProspectFormModal({
             <input
               id="prospect-lastName"
               type="text"
+              maxLength={100}
               value={lastName}
               onChange={(e) => setLastName(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm focus:border-blue-600 focus:outline-none"
@@ -257,6 +276,7 @@ export function ProspectFormModal({
             <input
               id="prospect-company"
               type="text"
+              maxLength={160}
               value={companyName}
               onChange={(e) => setCompanyName(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm focus:border-blue-600 focus:outline-none"
@@ -320,6 +340,7 @@ export function ProspectFormModal({
             <input
               id="prospect-email"
               type="email"
+              maxLength={200}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm focus:border-blue-600 focus:outline-none"
@@ -333,6 +354,7 @@ export function ProspectFormModal({
             <input
               id="prospect-phone"
               type="tel"
+              maxLength={40}
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm focus:border-blue-600 focus:outline-none"
@@ -346,6 +368,7 @@ export function ProspectFormModal({
             <input
               id="prospect-mobile"
               type="tel"
+              maxLength={40}
               value={mobile}
               onChange={(e) => setMobile(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm focus:border-blue-600 focus:outline-none"
@@ -408,11 +431,12 @@ export function ProspectFormModal({
             </label>
             <select
               id="prospect-owner"
-              value={ownerUid}
+              value={!initialProspect && !isManagerPlus && user?.uid ? user.uid : ownerUid}
               onChange={(e) => setOwnerUid(e.target.value)}
-              className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-blue-600 focus:outline-none"
+              disabled={!initialProspect && !isManagerPlus}
+              className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-blue-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
             >
-              {users.length > 0 ? (
+              {users.length > 0 && (initialProspect || isManagerPlus) ? (
                 users.map((u) => (
                   <option key={u.uid} value={u.uid}>
                     {u.displayName}
@@ -433,6 +457,7 @@ export function ProspectFormModal({
             <input
               id="prospect-source"
               type="text"
+              maxLength={100}
               value={source}
               onChange={(e) => setSource(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm focus:border-blue-600 focus:outline-none"
@@ -478,6 +503,7 @@ export function ProspectFormModal({
             <input
               id="prospect-address"
               type="text"
+              maxLength={300}
               value={address}
               onChange={(e) => setAddress(e.target.value)}
               placeholder="Ex : Lot III V 19 A Anosizato Est I"
@@ -491,6 +517,7 @@ export function ProspectFormModal({
             <input
               id="prospect-city"
               type="text"
+              maxLength={120}
               value={city}
               onChange={(e) => setCity(e.target.value)}
               placeholder="Ex : 101 Antananarivo"
@@ -504,6 +531,7 @@ export function ProspectFormModal({
             <input
               id="prospect-country"
               type="text"
+              maxLength={120}
               value={country}
               onChange={(e) => setCountry(e.target.value)}
               placeholder="Ex : Madagascar"
@@ -520,6 +548,7 @@ export function ProspectFormModal({
             <input
               id="prospect-website"
               type="url"
+              maxLength={300}
               value={website}
               onChange={(e) => setWebsite(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm focus:border-blue-600 focus:outline-none"
@@ -573,6 +602,7 @@ export function ProspectFormModal({
           <textarea
             id="prospect-notes"
             rows={3}
+            maxLength={5000}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             className="w-full rounded-lg border border-slate-200 p-3 text-sm focus:border-[#C9A125] focus:outline-none"

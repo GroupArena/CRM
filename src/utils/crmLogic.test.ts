@@ -14,6 +14,7 @@ import {
   canViewAllEntities,
   PRODUCT_ACCESS_DENIED_MESSAGE,
   computeDashboardKpis,
+  diagnoseProspectWriteForRules,
   filterProspectsByScope,
   formatCurrency,
   getAuthorizedEntities,
@@ -22,6 +23,7 @@ import {
   normalizeProductForWrite,
   resolveAuthorizedUserProfile,
   resolveEffectiveActionStatus,
+  sanitizeProspectForWrite,
   sanitizeSafeHttpUrl,
   sanitizeSafeImageSrc,
   sanitizeUserProfileForWrite,
@@ -628,6 +630,117 @@ test('normalizeProductForWrite handles discount products (% and fixed) and strip
   assert.equal('discountPercentage' in normalItem, false);
   assert.equal(normalItem.price, 200000);
 });
+
+test('validateProspectInput, sanitizeProspectForWrite, and diagnoseProspectWriteForRules align with Firestore rules', () => {
+  // Length and URL checks
+  assert.ok(
+    validateProspectInput({
+      firstName: 'Jean',
+      lastName: 'Dupont',
+      primaryEntityId: 'arena-business-center',
+      phone: '1'.repeat(41),
+    })
+  );
+  assert.ok(
+    validateProspectInput({
+      firstName: 'Jean',
+      lastName: 'Dupont',
+      primaryEntityId: 'arena-business-center',
+      website: `https://example.com/${'a'.repeat(300)}`,
+    })
+  );
+  assert.ok(
+    validateProspectInput({
+      firstName: 'Jean',
+      lastName: 'Dupont',
+      primaryEntityId: 'arena-business-center',
+      tags: Array.from({ length: 16 }, (_, i) => `tag-${i}`),
+    })
+  );
+
+  // Sanitization strips timestamps, deduplicates shared entities excluding primary, caps arrays
+  const clean = sanitizeProspectForWrite({
+    id: 'prospect-123',
+    primaryEntityId: 'arena-business-center',
+    sharedEntityIds: ['arena-business-center', 'improveo', 'improveo'],
+    firstName: ' Claire ',
+    lastName: ' Martin ',
+    companyName: ' Martin SAS ',
+    email: ' claire@martin.mg ',
+    phone: ' 034 12 345 67 ',
+    mobile: '',
+    website: 'https://martin.mg',
+    status: 'Nouveau',
+    source: 'Site web',
+    ownerUid: 'u-sales-1',
+    tags: ['VIP', 'VIP'],
+    notes: 'Test note',
+    priority: 'medium',
+    estimatedValue: -5,
+    address: 'Antananarivo',
+    city: 'Antananarivo',
+    country: 'Madagascar',
+    consentMarketing: true,
+    gdprConsentDate: '2026-12-28',
+    archived: false,
+    createdAt: '2026-12-28T00:00:00Z',
+    updatedAt: '2026-12-28T00:00:00Z',
+    lastActivityAt: '2026-12-28T00:00:00Z',
+    nextActionDate: '',
+    nextActionType: 'Appel',
+  });
+  assert.equal('createdAt' in clean, false);
+  assert.equal('updatedAt' in clean, false);
+  assert.equal('lastActivityAt' in clean, false);
+  assert.deepEqual(clean.sharedEntityIds, ['improveo']);
+  assert.deepEqual(clean.tags, ['VIP']);
+  assert.equal(clean.estimatedValue, 0);
+
+  // Diagnostics catch stale email_verified JWT claim
+  const staleTokenReasons = diagnoseProspectWriteForRules({
+    payload: clean,
+    isNew: true,
+    authUid: 'u-sales-1',
+    emailVerified: true,
+    tokenEmailVerified: false,
+    userDoc: { role: 'sales', active: true, entityIds: ['arena-business-center'] },
+  });
+  assert.ok(staleTokenReasons.some((r) => r.includes('email_verified')));
+
+  // Diagnostics catch sales ownerUid mismatch
+  const wrongOwnerReasons = diagnoseProspectWriteForRules({
+    payload: { ...clean, ownerUid: 'other-uid' },
+    isNew: true,
+    authUid: 'u-sales-1',
+    emailVerified: true,
+    tokenEmailVerified: true,
+    userDoc: { role: 'sales', active: true, entityIds: ['arena-business-center'] },
+  });
+  assert.ok(wrongOwnerReasons.some((r) => r.includes('UID')));
+
+  // Diagnostics catch missing entity access
+  const wrongEntityReasons = diagnoseProspectWriteForRules({
+    payload: clean,
+    isNew: true,
+    authUid: 'u-sales-1',
+    emailVerified: true,
+    tokenEmailVerified: true,
+    userDoc: { role: 'sales', active: true, entityIds: ['improveo'] },
+  });
+  assert.ok(wrongEntityReasons.some((r) => r.includes('arena-business-center')));
+
+  // Clean payload for authorized sales owner returns zero issues
+  const okReasons = diagnoseProspectWriteForRules({
+    payload: clean,
+    isNew: true,
+    authUid: 'u-sales-1',
+    emailVerified: true,
+    tokenEmailVerified: true,
+    userDoc: { role: 'sales', active: true, entityIds: ['arena-business-center'] },
+  });
+  assert.deepEqual(okReasons, []);
+});
+
 
 
 

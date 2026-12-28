@@ -814,6 +814,16 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     try {
       setPendingVerificationEmail(null);
       resetBusinessState();
+      if (fbUser.emailVerified) {
+        try {
+          const tokenResult = await fbUser.getIdTokenResult();
+          if (tokenResult.claims.email_verified !== true) {
+            await fbUser.getIdToken(true);
+          }
+        } catch {
+          // Continue profile loading; write guards handle retries if needed.
+        }
+      }
       const profile = await ensureUserProfile(
         fbUser.uid,
         fbUser.email ?? '',
@@ -1715,8 +1725,15 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
     data: Omit<Prospect, 'id' | 'createdAt' | 'updatedAt' | 'lastActivityAt'>
   ): Promise<Prospect> => {
     const now = new Date().toISOString();
+    const enforcedOwnerUid =
+      authMode === 'firebase' &&
+      currentUser &&
+      !['super_admin', 'entity_admin', 'manager'].includes(currentUser.role)
+        ? auth?.currentUser?.uid || currentUser.uid
+        : data.ownerUid || currentUser?.uid || auth?.currentUser?.uid || 'system';
     const prospect: Prospect = {
       ...data,
+      ownerUid: enforcedOwnerUid,
       id: `prospect-${Date.now()}`,
       createdAt: now,
       updatedAt: now,

@@ -609,23 +609,271 @@ export function formatDateTimeFr(dateStr?: string): string {
   }).format(parsed);
 }
 
+const PROSPECT_ALLOWED_STATUSES = new Set([
+  'Nouveau',
+  'Contacté',
+  'Qualifié',
+  'Rendez-vous pris',
+  'Proposition envoyée',
+  'Négociation',
+  'Gagné',
+  'Perdu',
+  'Sans réponse',
+  'À recontacter',
+]);
+
+const PROSPECT_ALLOWED_PRIORITIES = new Set(['low', 'medium', 'high', 'urgent']);
+const FIRESTORE_ID_RE = /^[a-zA-Z0-9_-]+$/;
+const SAFE_HTTP_URL_RE = /^https?:\/\/[^\s<>"]+$/;
+
+const PROSPECT_WRITE_KEYS = new Set([
+  'id',
+  'primaryEntityId',
+  'sharedEntityIds',
+  'contactId',
+  'companyId',
+  'firstName',
+  'lastName',
+  'companyName',
+  'email',
+  'phone',
+  'mobile',
+  'website',
+  'status',
+  'source',
+  'ownerUid',
+  'tags',
+  'notes',
+  'priority',
+  'estimatedValue',
+  'address',
+  'city',
+  'country',
+  'consentMarketing',
+  'gdprConsentDate',
+  'archived',
+  'lastActivityAt',
+  'nextActionDate',
+  'nextActionType',
+  'createdAt',
+  'updatedAt',
+]);
+
 export function validateProspectInput(input: {
   firstName: string;
   lastName: string;
   primaryEntityId: string;
+  companyName?: string;
   email?: string;
+  phone?: string;
+  mobile?: string;
+  website?: string;
+  source?: string;
+  notes?: string;
+  address?: string;
+  city?: string;
+  country?: string;
   estimatedValue?: number;
+  tags?: string[];
+  sharedEntityIds?: string[];
 }): string | null {
-  if (!input.firstName.trim()) return 'Le prénom est obligatoire.';
-  if (!input.lastName.trim()) return 'Le nom est obligatoire.';
-  if (!input.primaryEntityId.trim()) return "L'entité principale est obligatoire.";
-  if (input.email && input.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) {
+  const firstName = input.firstName.trim();
+  const lastName = input.lastName.trim();
+  const primaryEntityId = input.primaryEntityId.trim();
+  if (!firstName) return 'Le prénom est obligatoire.';
+  if (firstName.length > 100) return 'Le prénom ne peut pas dépasser 100 caractères.';
+  if (!lastName) return 'Le nom est obligatoire.';
+  if (lastName.length > 100) return 'Le nom ne peut pas dépasser 100 caractères.';
+  if (!primaryEntityId) return "L'entité principale est obligatoire.";
+  if (!FIRESTORE_ID_RE.test(primaryEntityId) || primaryEntityId.length > 128) {
+    return "L'identifiant de l'entité principale est invalide.";
+  }
+  if ((input.companyName ?? '').trim().length > 160) {
+    return "Le nom de l'entreprise ne peut pas dépasser 160 caractères.";
+  }
+  const email = (input.email ?? '').trim();
+  if (email.length > 200) return "L'adresse email ne peut pas dépasser 200 caractères.";
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return "L'adresse email est invalide.";
   }
-  if (input.estimatedValue !== undefined && input.estimatedValue < 0) {
+  if ((input.phone ?? '').trim().length > 40) {
+    return 'Le téléphone fixe ne peut pas dépasser 40 caractères.';
+  }
+  if ((input.mobile ?? '').trim().length > 40) {
+    return 'Le téléphone mobile ne peut pas dépasser 40 caractères.';
+  }
+  const website = (input.website ?? '').trim();
+  if (website) {
+    if (website.length > 300) {
+      return "L'URL du site web ne peut pas dépasser 300 caractères.";
+    }
+    if (!SAFE_HTTP_URL_RE.test(website)) {
+      return "L'URL du site web doit commencer par http:// ou https:// sans espaces ni caractères invalides.";
+    }
+  }
+  if ((input.source ?? '').trim().length > 100) {
+    return "La source d'acquisition ne peut pas dépasser 100 caractères.";
+  }
+  if ((input.notes ?? '').trim().length > 5000) {
+    return 'Les notes ne peuvent pas dépasser 5000 caractères.';
+  }
+  if ((input.address ?? '').trim().length > 300) {
+    return "L'adresse ne peut pas dépasser 300 caractères.";
+  }
+  if ((input.city ?? '').trim().length > 120) {
+    return 'La ville ne peut pas dépasser 120 caractères.';
+  }
+  if ((input.country ?? '').trim().length > 120) {
+    return 'Le pays ne peut pas dépasser 120 caractères.';
+  }
+  if (input.estimatedValue !== undefined && (!Number.isFinite(input.estimatedValue) || input.estimatedValue < 0)) {
     return 'La valeur estimée ne peut pas être négative.';
   }
+  if (input.tags && input.tags.length > 15) {
+    return 'Un prospect ne peut pas avoir plus de 15 tags.';
+  }
+  if (input.sharedEntityIds && input.sharedEntityIds.length > 10) {
+    return 'Un prospect ne peut pas être partagé avec plus de 10 entités.';
+  }
   return null;
+}
+
+export function sanitizeProspectForWrite(
+  prospect: Prospect
+): Record<string, unknown> {
+  const primaryEntityId = prospect.primaryEntityId.trim();
+  const clean: Record<string, unknown> = {
+    id: prospect.id.trim(),
+    primaryEntityId,
+    sharedEntityIds: Array.isArray(prospect.sharedEntityIds)
+      ? Array.from(
+          new Set(
+            prospect.sharedEntityIds
+              .filter((v) => typeof v === 'string' && v.trim().length > 0 && v.trim() !== primaryEntityId)
+              .map((v) => v.trim())
+          )
+        ).slice(0, 10)
+      : [],
+    firstName: prospect.firstName.trim().slice(0, 100),
+    lastName: prospect.lastName.trim().slice(0, 100),
+    companyName: (prospect.companyName ?? '').trim().slice(0, 160),
+    email: (prospect.email ?? '').trim().slice(0, 200),
+    phone: (prospect.phone ?? '').trim().slice(0, 40),
+    mobile: (prospect.mobile ?? '').trim().slice(0, 40),
+    website: (prospect.website ?? '').trim().slice(0, 300),
+    status: prospect.status,
+    source: (prospect.source ?? '').trim().slice(0, 100),
+    ownerUid: (prospect.ownerUid ?? '').trim().slice(0, 128),
+    tags: Array.isArray(prospect.tags)
+      ? Array.from(new Set(prospect.tags.filter((v) => typeof v === 'string' && v.trim().length > 0).map((v) => v.trim()))).slice(0, 15)
+      : [],
+    notes: (prospect.notes ?? '').trim().slice(0, 5000),
+    priority: prospect.priority,
+    estimatedValue: Number.isFinite(Number(prospect.estimatedValue)) && Number(prospect.estimatedValue) >= 0
+      ? Number(prospect.estimatedValue)
+      : 0,
+    address: (prospect.address ?? '').trim().slice(0, 300),
+    city: (prospect.city ?? '').trim().slice(0, 120),
+    country: (prospect.country ?? '').trim().slice(0, 120),
+    consentMarketing: Boolean(prospect.consentMarketing),
+    gdprConsentDate: (prospect.gdprConsentDate ?? '').trim().slice(0, 40),
+    archived: Boolean(prospect.archived),
+    nextActionDate: (prospect.nextActionDate ?? '').trim().slice(0, 40),
+    nextActionType: (prospect.nextActionType ?? '').trim().slice(0, 60),
+  };
+  if (typeof prospect.contactId === 'string' && prospect.contactId.trim()) {
+    clean.contactId = prospect.contactId.trim().slice(0, 128);
+  }
+  if (typeof prospect.companyId === 'string' && prospect.companyId.trim()) {
+    clean.companyId = prospect.companyId.trim().slice(0, 128);
+  }
+  return clean;
+}
+
+export function diagnoseProspectWriteForRules(params: {
+  payload: Record<string, unknown>;
+  isNew: boolean;
+  authUid?: string | null;
+  emailVerified?: boolean | null;
+  tokenEmailVerified?: boolean | null;
+  userDoc?: Record<string, unknown> | null;
+  userReadError?: string | null;
+}): string[] {
+  const reasons: string[] = [];
+  const { payload, isNew, authUid, emailVerified, tokenEmailVerified, userDoc, userReadError } = params;
+
+  if (!authUid) {
+    reasons.push('Session Firebase absente (utilisateur non connecté).');
+    return reasons;
+  }
+  if (tokenEmailVerified === false) {
+    reasons.push(
+      'Le jeton d’authentification n’indique pas encore email_verified=true (déconnectez-vous puis reconnectez-vous).'
+    );
+  } else if (emailVerified === false) {
+    reasons.push('Adresse email non vérifiée dans Firebase Auth.');
+  }
+  if (userReadError) {
+    reasons.push(`Lecture du profil users/${authUid} refusée : ${userReadError}`);
+  } else if (userDoc === null) {
+    reasons.push(`Document users/${authUid} introuvable dans Firestore.`);
+  } else if (userDoc) {
+    if (userDoc.active !== true) {
+      reasons.push(`Compte users/${authUid} inactif (active=${String(userDoc.active)}).`);
+    }
+    const role = typeof userDoc.role === 'string' ? userDoc.role : 'none';
+    if (!['super_admin', 'entity_admin', 'manager', 'sales'].includes(role)) {
+      reasons.push(`Rôle « ${role} » non autorisé à créer ou modifier un prospect.`);
+    }
+    const entityIds = Array.isArray(userDoc.entityIds) ? userDoc.entityIds : [];
+    const primaryEntityId = typeof payload.primaryEntityId === 'string' ? payload.primaryEntityId : '';
+    if (role !== 'super_admin' && primaryEntityId && !entityIds.includes(primaryEntityId)) {
+      reasons.push(
+        `Entité « ${primaryEntityId} » absente des entityIds autorisés (${entityIds.join(', ') || 'aucune'}).`
+      );
+    }
+    if (
+      isNew &&
+      !['super_admin', 'entity_admin', 'manager'].includes(role) &&
+      payload.ownerUid !== authUid
+    ) {
+      reasons.push(
+        `En tant que commercial (sales), le responsable (${String(payload.ownerUid)}) doit être votre propre UID (${authUid}).`
+      );
+    }
+  }
+
+  for (const key of Object.keys(payload)) {
+    if (!PROSPECT_WRITE_KEYS.has(key)) {
+      reasons.push(`Champ non autorisé par les règles Firestore : « ${key} ».`);
+    }
+  }
+  if (typeof payload.ownerUid !== 'string' || !FIRESTORE_ID_RE.test(payload.ownerUid) || payload.ownerUid.length > 128) {
+    reasons.push(`Champ ownerUid invalide : « ${String(payload.ownerUid)} ».`);
+  }
+  if (typeof payload.primaryEntityId !== 'string' || !FIRESTORE_ID_RE.test(payload.primaryEntityId)) {
+    reasons.push(`Champ primaryEntityId invalide : « ${String(payload.primaryEntityId)} ».`);
+  }
+  if (typeof payload.status !== 'string' || !PROSPECT_ALLOWED_STATUSES.has(payload.status)) {
+    reasons.push(`Statut prospect invalide : « ${String(payload.status)} ».`);
+  }
+  if (typeof payload.priority !== 'string' || !PROSPECT_ALLOWED_PRIORITIES.has(payload.priority)) {
+    reasons.push(`Priorité prospect invalide : « ${String(payload.priority)} ».`);
+  }
+  if (typeof payload.website === 'string' && payload.website.length > 0 && (payload.website.length > 300 || !SAFE_HTTP_URL_RE.test(payload.website))) {
+    reasons.push(`URL site web rejetée par les règles Firestore : « ${payload.website} ».`);
+  }
+  if (typeof payload.estimatedValue !== 'number' || !Number.isFinite(payload.estimatedValue) || payload.estimatedValue < 0) {
+    reasons.push(`Valeur estimée invalide : ${String(payload.estimatedValue)}.`);
+  }
+  if (Array.isArray(payload.tags) && payload.tags.length > 15) {
+    reasons.push(`Trop de tags (${payload.tags.length}, max 15).`);
+  }
+  if (Array.isArray(payload.sharedEntityIds) && payload.sharedEntityIds.length > 10) {
+    reasons.push(`Trop d'entités partagées (${payload.sharedEntityIds.length}, max 10).`);
+  }
+
+  return reasons;
 }
 
 export function validateActionInput(input: {

@@ -97,8 +97,10 @@ import {
   type ParsedCsvPackBundle,
 } from '../utils/formalitiesLogic';
 import {
+  diagnoseProspectWriteForRules,
   normalizeProductForWrite,
   resolveAuthorizedUserProfile,
+  sanitizeProspectForWrite,
   sanitizeUserProfileForWrite,
 } from '../utils/crmLogic';
 
@@ -1034,14 +1036,9 @@ export async function saveProspectDoc(
 ): Promise<void> {
   if (!db) throw new Error('Firestore non initialisé.');
   const ref = doc(db, 'prospects', prospect.id);
-  const clean: Record<string, unknown> = { ...prospect };
-  delete clean.createdAt;
-  delete clean.updatedAt;
-  delete clean.lastActivityAt;
-  for (const k of Object.keys(clean)) {
-    if (clean[k] === undefined) delete clean[k];
-  }
-  try {
+  const clean = sanitizeProspectForWrite(prospect);
+
+  const writeAttempt = async () => {
     if (isNew) {
       await setDoc(ref, {
         ...clean,
@@ -1055,11 +1052,80 @@ export async function saveProspectDoc(
         updatedAt: serverTimestamp(),
       });
     }
+  };
+
+  try {
+    if (auth?.currentUser?.emailVerified) {
+      try {
+        const tokenRes = await auth.currentUser.getIdTokenResult();
+        if (tokenRes.claims.email_verified !== true) {
+          await auth.currentUser.getIdToken(true);
+        }
+      } catch {
+        // Proceed with write attempt; catch block will diagnose if needed.
+      }
+    }
+    await writeAttempt();
   } catch (error) {
+    let detail: string | undefined;
+    if (isFirestorePermissionError(error)) {
+      const fbUser = auth?.currentUser;
+      if (fbUser?.emailVerified) {
+        try {
+          const tokenRes = await fbUser.getIdTokenResult();
+          if (tokenRes.claims.email_verified !== true) {
+            await fbUser.getIdToken(true);
+            await writeAttempt();
+            return;
+          }
+        } catch (retryError) {
+          if (!isFirestorePermissionError(retryError)) {
+            handleFirestoreError(
+              retryError,
+              isNew ? OperationType.CREATE : OperationType.UPDATE,
+              `prospects/${prospect.id}`
+            );
+          }
+        }
+      }
+
+      let tokenEmailVerified: boolean | null = null;
+      let userDocData: Record<string, unknown> | null | undefined;
+      let userReadError: string | null = null;
+      if (fbUser) {
+        try {
+          const tokenRes = await fbUser.getIdTokenResult();
+          tokenEmailVerified = tokenRes.claims.email_verified === true;
+        } catch {
+          tokenEmailVerified = null;
+        }
+        try {
+          const userSnap = await getDocFromServer(doc(db, 'users', fbUser.uid));
+          userDocData = userSnap.exists()
+            ? (userSnap.data() as Record<string, unknown>)
+            : null;
+        } catch (uErr) {
+          userReadError = uErr instanceof Error ? uErr.message : String(uErr);
+        }
+      }
+      const reasons = diagnoseProspectWriteForRules({
+        payload: clean,
+        isNew,
+        authUid: fbUser?.uid ?? null,
+        emailVerified: fbUser?.emailVerified ?? null,
+        tokenEmailVerified,
+        userDoc: userDocData,
+        userReadError,
+      });
+      if (reasons.length > 0) {
+        detail = reasons.join(' ');
+      }
+    }
     handleFirestoreError(
       error,
       isNew ? OperationType.CREATE : OperationType.UPDATE,
-      `prospects/${prospect.id}`
+      `prospects/${prospect.id}`,
+      detail
     );
   }
 }
