@@ -392,7 +392,6 @@ export function PipelinePage() {
       <DealFormModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        defaultEntityId={effectiveEntityId}
         initialDeal={editingDeal}
       />
 

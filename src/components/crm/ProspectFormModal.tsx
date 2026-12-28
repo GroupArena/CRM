@@ -73,29 +73,29 @@ export function ProspectFormModal({
     if (!open) return;
     setErrorMsg(null);
     if (initialProspect) {
-      setFirstName(initialProspect.firstName);
-      setLastName(initialProspect.lastName);
-      setCompanyName(initialProspect.companyName);
+      setFirstName(initialProspect.firstName ?? '');
+      setLastName(initialProspect.lastName ?? '');
+      setCompanyName(initialProspect.companyName ?? '');
       setPrimaryEntityId(initialProspect.primaryEntityId);
-      setSharedEntityIds(initialProspect.sharedEntityIds);
-      setEmail(initialProspect.email);
-      setPhone(initialProspect.phone);
-      setMobile(initialProspect.mobile);
-      setWebsite(initialProspect.website);
+      setSharedEntityIds(initialProspect.sharedEntityIds ?? []);
+      setEmail(initialProspect.email ?? '');
+      setPhone(initialProspect.phone ?? '');
+      setMobile(initialProspect.mobile ?? '');
+      setWebsite(initialProspect.website ?? '');
       setStatus(initialProspect.status);
-      setSource(initialProspect.source);
+      setSource(initialProspect.source ?? '');
       setOwnerUid(initialProspect.ownerUid);
-      setSelectedTags(initialProspect.tags);
+      setSelectedTags(initialProspect.tags ?? []);
       setPriority(initialProspect.priority);
       setEstimatedValue(String(initialProspect.estimatedValue || 0));
-      setAddress(initialProspect.address);
-      setCity(initialProspect.city);
+      setAddress(initialProspect.address ?? '');
+      setCity(initialProspect.city ?? '');
       setCountry(initialProspect.country ?? '');
-      setConsentMarketing(initialProspect.consentMarketing);
-      setGdprConsentDate(initialProspect.gdprConsentDate);
-      setNextActionDate(initialProspect.nextActionDate);
-      setNextActionType(initialProspect.nextActionType || 'Appel');
-      setNotes(initialProspect.notes);
+      setConsentMarketing(Boolean(initialProspect.consentMarketing));
+      setGdprConsentDate(initialProspect.gdprConsentDate ?? '');
+      setNextActionDate(initialProspect.nextActionDate ?? '');
+      setNextActionType(initialProspect.nextActionType ?? '');
+      setNotes(initialProspect.notes ?? '');
     } else {
       setFirstName('');
       setLastName('');
@@ -107,7 +107,7 @@ export function ProspectFormModal({
       setMobile('');
       setWebsite('');
       setStatus('Nouveau');
-      setSource('Site web');
+      setSource('');
       setOwnerUid(user?.uid ?? '');
       setSelectedTags([]);
       setPriority('medium');
@@ -116,9 +116,9 @@ export function ProspectFormModal({
       setCity('');
       setCountry('');
       setConsentMarketing(false);
-      setGdprConsentDate(new Date().toISOString().slice(0, 10));
+      setGdprConsentDate('');
       setNextActionDate('');
-      setNextActionType('Appel');
+      setNextActionType('');
       setNotes('');
     }
   }, [open, initialProspect, defaultEntity, user?.uid]);
@@ -241,7 +241,7 @@ export function ProspectFormModal({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label htmlFor="prospect-firstName" className="block text-xs font-medium text-slate-700 mb-1">
-              Prénom *
+              Prénom
             </label>
             <input
               id="prospect-firstName"
@@ -251,12 +251,11 @@ export function ProspectFormModal({
               onChange={(e) => setFirstName(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm focus:border-blue-600 focus:outline-none"
               placeholder="Ex : Claire"
-              required
             />
           </div>
           <div>
             <label htmlFor="prospect-lastName" className="block text-xs font-medium text-slate-700 mb-1">
-              Nom *
+              Nom
             </label>
             <input
               id="prospect-lastName"
@@ -266,7 +265,6 @@ export function ProspectFormModal({
               onChange={(e) => setLastName(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm focus:border-blue-600 focus:outline-none"
               placeholder="Ex : Martin"
-              required
             />
           </div>
           <div>
@@ -285,7 +283,7 @@ export function ProspectFormModal({
           </div>
           <div>
             <label htmlFor="prospect-entity" className="block text-xs font-medium text-slate-700 mb-1">
-              Entité principale *
+              Entité principale
             </label>
             <select
               id="prospect-entity"
@@ -349,7 +347,7 @@ export function ProspectFormModal({
           </div>
           <div>
             <label htmlFor="prospect-phone" className="block text-xs font-medium text-slate-700 mb-1">
-              Téléphone fixe
+              Téléphone
             </label>
             <input
               id="prospect-phone"
@@ -358,12 +356,12 @@ export function ProspectFormModal({
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm focus:border-blue-600 focus:outline-none"
-              placeholder="01 42 68 55 10"
+              placeholder="+261 34 00 000 00"
             />
           </div>
           <div>
             <label htmlFor="prospect-mobile" className="block text-xs font-medium text-slate-700 mb-1">
-              Mobile
+              WhatsApp
             </label>
             <input
               id="prospect-mobile"
@@ -372,7 +370,7 @@ export function ProspectFormModal({
               value={mobile}
               onChange={(e) => setMobile(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm focus:border-blue-600 focus:outline-none"
-              placeholder="06 12 34 56 78"
+              placeholder="+261..."
             />
           </div>
         </div>
@@ -486,6 +484,7 @@ export function ProspectFormModal({
               onChange={(e) => setNextActionType(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-blue-600 focus:outline-none"
             >
+              <option value="">Sélectionner...</option>
               {ACTION_TYPES.map((t) => (
                 <option key={t} value={t}>
                   {t}

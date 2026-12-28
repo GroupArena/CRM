@@ -174,6 +174,7 @@ import {
   filterProspectsByScope,
   formatCurrency,
   getAuthorizedEntities,
+  getProspectDisplayName,
   mergeDefaultRecordsById,
   PRODUCT_ACCESS_DENIED_MESSAGE,
   setActiveDefaultCurrency,
@@ -1752,12 +1753,12 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       'prospect_created',
       'prospect',
       prospect.id,
-      `Nouveau prospect créé : ${prospect.firstName} ${prospect.lastName} (${prospect.companyName || 'Particulier'}).`
+      `Nouveau prospect créé : ${getProspectDisplayName(prospect)} (${prospect.companyName || 'Particulier'}).`
     );
     addToast({
       type: 'success',
       title: 'Prospect créé',
-      description: `${prospect.firstName} ${prospect.lastName}`,
+      description: getProspectDisplayName(prospect),
     });
     return prospect;
   };
@@ -1777,7 +1778,7 @@ export function CrmProvider({ children }: { children: React.ReactNode }) {
       'prospect_updated',
       'prospect',
       updated.id,
-      `Fiche prospect mise à jour : ${updated.firstName} ${updated.lastName}.`
+      `Fiche prospect mise à jour : ${getProspectDisplayName(updated)}.`
     );
     addToast({ type: 'success', title: 'Prospect enregistré' });
   };

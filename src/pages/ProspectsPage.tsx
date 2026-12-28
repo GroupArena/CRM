@@ -39,7 +39,7 @@ import {
 import { EmptyState } from '../components/ui/EmptyState';
 import { ProspectFormModal } from '../components/crm/ProspectFormModal';
 import { Modal } from '../components/ui/Modal';
-import { formatCurrency, formatDateFr } from '../utils/crmLogic';
+import { formatCurrency, formatDateFr, getProspectDisplayName } from '../utils/crmLogic';
 import { computeSequenceMetrics } from '../utils/billingLogic';
 
 const PAGE_SIZE = 8;
@@ -506,7 +506,7 @@ export function ProspectsPage() {
                             to={`/prospects/${p.id}`}
                             className="font-semibold text-slate-900 hover:text-blue-600 block"
                           >
-                            {p.firstName} {p.lastName}
+                            {getProspectDisplayName(p)}
                           </Link>
                           <span className="text-xs text-slate-500">
                             {p.companyName || 'Particulier'}
@@ -586,7 +586,7 @@ export function ProspectsPage() {
                         to={`/prospects/${p.id}`}
                         className="text-base font-semibold text-slate-900 hover:text-blue-600"
                       >
-                        {p.firstName} {p.lastName}
+                        {getProspectDisplayName(p)}
                       </Link>
                       <ProspectStatusBadge status={p.status} />
                     </div>

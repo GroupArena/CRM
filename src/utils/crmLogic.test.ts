@@ -19,6 +19,7 @@ import {
   filterProspectsByScope,
   formatCurrency,
   getAuthorizedEntities,
+  getProspectDisplayName,
   mergeDefaultRecordsById,
   normalizeOptionalHttpUrl,
   normalizeProductForWrite,
@@ -242,8 +243,8 @@ test('Action lateness detection and Dashboard KPIs calculate accurately', () => 
   assert.equal(kpis.conversionRate, 100);
 });
 
-test('Form validation catches empty required fields and invalid values', () => {
-  assert.ok(validateProspectInput({ firstName: '', lastName: 'Dupont', primaryEntityId: 'improveo' }));
+test('Form validation catches invalid values while allowing blank prospect fields', () => {
+  assert.equal(validateProspectInput({ firstName: '', lastName: '', primaryEntityId: 'improveo' }), null);
   assert.ok(validateProspectInput({ firstName: 'Jean', lastName: 'Dupont', primaryEntityId: 'improveo', email: 'invalid-email' }));
   assert.equal(validateProspectInput({ firstName: 'Jean', lastName: 'Dupont', primaryEntityId: 'improveo', email: 'jean@dupont.fr', estimatedValue: 5000 }), null);
 
@@ -696,6 +697,47 @@ test('validateProspectInput, sanitizeProspectForWrite, and diagnoseProspectWrite
   assert.deepEqual(clean.sharedEntityIds, ['improveo']);
   assert.deepEqual(clean.tags, ['VIP']);
   assert.equal(clean.estimatedValue, 0);
+  assert.equal(clean.country, 'Madagascar');
+
+  const withoutCountry = sanitizeProspectForWrite({
+    ...PROSPECT_IMPROVEO,
+    firstName: '  ',
+    lastName: '',
+    companyName: '',
+    email: '',
+    phone: '',
+    mobile: '',
+    website: '',
+    source: '',
+    notes: '',
+    address: '',
+    city: '',
+    country: '   ',
+    gdprConsentDate: '',
+    nextActionDate: '',
+    nextActionType: '',
+  });
+  for (const field of [
+    'firstName',
+    'lastName',
+    'companyName',
+    'email',
+    'phone',
+    'mobile',
+    'website',
+    'source',
+    'notes',
+    'address',
+    'city',
+    'country',
+    'gdprConsentDate',
+    'nextActionDate',
+    'nextActionType',
+  ]) {
+    assert.equal(field in withoutCountry, false, `${field} should be omitted when empty`);
+  }
+  assert.equal(getProspectDisplayName({ firstName: '', lastName: '', companyName: '', email: '', phone: '034 00' }), '034 00');
+  assert.equal(getProspectDisplayName({ firstName: '', lastName: '', companyName: '', email: '', phone: '', mobile: '' }), 'Prospect sans nom');
 
   // Diagnostics catch stale email_verified JWT claim
   const staleTokenReasons = diagnoseProspectWriteForRules({

@@ -100,6 +100,7 @@ import {
   buildProspectWriteDiagnosticFingerprint,
   diagnoseProspectWriteForRules,
   normalizeProductForWrite,
+  OPTIONAL_PROSPECT_STRING_FIELDS,
   resolveAuthorizedUserProfile,
   sanitizeProspectForWrite,
   sanitizeUserProfileForWrite,
@@ -1048,10 +1049,16 @@ export async function saveProspectDoc(
         lastActivityAt: serverTimestamp(),
       });
     } else {
-      await updateDoc(ref, {
+      const updatePayload: Record<string, unknown> = {
         ...clean,
         updatedAt: serverTimestamp(),
-      });
+      };
+      for (const field of OPTIONAL_PROSPECT_STRING_FIELDS) {
+        if (!(field in clean)) {
+          updatePayload[field] = deleteField();
+        }
+      }
+      await updateDoc(ref, updatePayload);
     }
   };
 

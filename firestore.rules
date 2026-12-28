@@ -336,7 +336,7 @@ service cloud.firestore {
     }
 
     function isValidProspect(data) {
-      return data.keys().hasAll(['id', 'primaryEntityId', 'firstName', 'lastName', 'status', 'ownerUid', 'priority', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['id', 'primaryEntityId', 'status', 'ownerUid', 'priority', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'primaryEntityId', 'sharedEntityIds', 'contactId', 'companyId', 'firstName', 'lastName', 'companyName',
           'email', 'phone', 'mobile', 'website', 'status', 'source', 'ownerUid', 'tags',
@@ -349,8 +349,8 @@ service cloud.firestore {
         && (!('sharedEntityIds' in data) || isValidStringList(data.sharedEntityIds, 10))
         && (!('contactId' in data) || isValidString(data.contactId, 0, 128))
         && (!('companyId' in data) || isValidString(data.companyId, 0, 128))
-        && isValidString(data.firstName, 1, 100)
-        && isValidString(data.lastName, 1, 100)
+        && (!('firstName' in data) || isValidString(data.firstName, 0, 100))
+        && (!('lastName' in data) || isValidString(data.lastName, 0, 100))
         && (!('companyName' in data) || isValidString(data.companyName, 0, 160))
         && (!('email' in data) || isValidString(data.email, 0, 200))
         && (!('phone' in data) || isValidString(data.phone, 0, 40))

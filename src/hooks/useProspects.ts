@@ -60,13 +60,13 @@ export function useProspects(filters?: ProspectFilterOptions) {
       }
       if (queryText) {
         const haystack = [
-          p.firstName,
-          p.lastName,
-          p.companyName,
-          p.email,
-          p.phone,
-          p.mobile,
-          p.city,
+          p.firstName ?? '',
+          p.lastName ?? '',
+          p.companyName ?? '',
+          p.email ?? '',
+          p.phone ?? '',
+          p.mobile ?? '',
+          p.city ?? '',
         ]
           .join(' ')
           .toLowerCase();
@@ -81,8 +81,8 @@ export function useProspects(filters?: ProspectFilterOptions) {
     return [...filtered].sort((a: Prospect, b: Prospect) => {
       if (sortBy === 'name') {
         return (
-          `${a.lastName} ${a.firstName}`.localeCompare(
-            `${b.lastName} ${b.firstName}`,
+          `${a.lastName ?? ''} ${a.firstName ?? ''}`.localeCompare(
+            `${b.lastName ?? ''} ${b.firstName ?? ''}`,
             'fr'
           ) * dir
         );

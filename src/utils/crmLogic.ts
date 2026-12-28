@@ -659,9 +659,45 @@ const PROSPECT_WRITE_KEYS = new Set([
   'updatedAt',
 ]);
 
+export const OPTIONAL_PROSPECT_STRING_FIELDS = [
+  'firstName',
+  'lastName',
+  'companyName',
+  'email',
+  'phone',
+  'mobile',
+  'website',
+  'source',
+  'notes',
+  'address',
+  'city',
+  'country',
+  'gdprConsentDate',
+  'nextActionDate',
+  'nextActionType',
+] as const;
+
+export function getProspectDisplayName(
+  prospect: Partial<
+    Pick<Prospect, 'firstName' | 'lastName' | 'companyName' | 'email' | 'phone' | 'mobile'>
+  >
+): string {
+  const fullName = [prospect.firstName, prospect.lastName]
+    .map((part) => (part ?? '').trim())
+    .filter(Boolean)
+    .join(' ');
+  if (fullName) return fullName;
+  const fallback =
+    prospect.companyName?.trim() ||
+    prospect.email?.trim() ||
+    prospect.phone?.trim() ||
+    prospect.mobile?.trim();
+  return fallback || 'Prospect sans nom';
+}
+
 export function validateProspectInput(input: {
-  firstName: string;
-  lastName: string;
+  firstName?: string;
+  lastName?: string;
   primaryEntityId: string;
   companyName?: string;
   email?: string;
@@ -677,12 +713,10 @@ export function validateProspectInput(input: {
   tags?: string[];
   sharedEntityIds?: string[];
 }): string | null {
-  const firstName = input.firstName.trim();
-  const lastName = input.lastName.trim();
+  const firstName = (input.firstName ?? '').trim();
+  const lastName = (input.lastName ?? '').trim();
   const primaryEntityId = input.primaryEntityId.trim();
-  if (!firstName) return 'Le prénom est obligatoire.';
   if (firstName.length > 100) return 'Le prénom ne peut pas dépasser 100 caractères.';
-  if (!lastName) return 'Le nom est obligatoire.';
   if (lastName.length > 100) return 'Le nom ne peut pas dépasser 100 caractères.';
   if (!primaryEntityId) return "L'entité principale est obligatoire.";
   if (!FIRESTORE_ID_RE.test(primaryEntityId) || primaryEntityId.length > 128) {
@@ -697,10 +731,10 @@ export function validateProspectInput(input: {
     return "L'adresse email est invalide.";
   }
   if ((input.phone ?? '').trim().length > 40) {
-    return 'Le téléphone fixe ne peut pas dépasser 40 caractères.';
+    return 'Le téléphone ne peut pas dépasser 40 caractères.';
   }
   if ((input.mobile ?? '').trim().length > 40) {
-    return 'Le téléphone mobile ne peut pas dépasser 40 caractères.';
+    return 'Le numéro WhatsApp ne peut pas dépasser 40 caractères.';
   }
   const website = (input.website ?? '').trim();
   if (website) {
@@ -754,33 +788,42 @@ export function sanitizeProspectForWrite(
           )
         ).slice(0, 10)
       : [],
-    firstName: prospect.firstName.trim().slice(0, 100),
-    lastName: prospect.lastName.trim().slice(0, 100),
-    companyName: (prospect.companyName ?? '').trim().slice(0, 160),
-    email: (prospect.email ?? '').trim().slice(0, 200),
-    phone: (prospect.phone ?? '').trim().slice(0, 40),
-    mobile: (prospect.mobile ?? '').trim().slice(0, 40),
-    website: (prospect.website ?? '').trim().slice(0, 300),
     status: prospect.status,
-    source: (prospect.source ?? '').trim().slice(0, 100),
     ownerUid: (prospect.ownerUid ?? '').trim().slice(0, 128),
     tags: Array.isArray(prospect.tags)
       ? Array.from(new Set(prospect.tags.filter((v) => typeof v === 'string' && v.trim().length > 0).map((v) => v.trim()))).slice(0, 15)
       : [],
-    notes: (prospect.notes ?? '').trim().slice(0, 5000),
     priority: prospect.priority,
     estimatedValue: Number.isFinite(Number(prospect.estimatedValue)) && Number(prospect.estimatedValue) >= 0
       ? Number(prospect.estimatedValue)
       : 0,
-    address: (prospect.address ?? '').trim().slice(0, 300),
-    city: (prospect.city ?? '').trim().slice(0, 120),
-    country: (prospect.country ?? '').trim().slice(0, 120),
     consentMarketing: Boolean(prospect.consentMarketing),
-    gdprConsentDate: (prospect.gdprConsentDate ?? '').trim().slice(0, 40),
     archived: Boolean(prospect.archived),
-    nextActionDate: (prospect.nextActionDate ?? '').trim().slice(0, 40),
-    nextActionType: (prospect.nextActionType ?? '').trim().slice(0, 60),
   };
+
+  const optionalStrings: Array<[string, string | undefined, number]> = [
+    ['firstName', prospect.firstName, 100],
+    ['lastName', prospect.lastName, 100],
+    ['companyName', prospect.companyName, 160],
+    ['email', prospect.email, 200],
+    ['phone', prospect.phone, 40],
+    ['mobile', prospect.mobile, 40],
+    ['website', prospect.website, 300],
+    ['source', prospect.source, 100],
+    ['notes', prospect.notes, 5000],
+    ['address', prospect.address, 300],
+    ['city', prospect.city, 120],
+    ['country', prospect.country, 120],
+    ['gdprConsentDate', prospect.gdprConsentDate, 40],
+    ['nextActionDate', prospect.nextActionDate, 40],
+    ['nextActionType', prospect.nextActionType, 60],
+  ];
+  for (const [key, raw, maxLen] of optionalStrings) {
+    const trimmed = (raw ?? '').trim().slice(0, maxLen);
+    if (trimmed) {
+      clean[key] = trimmed;
+    }
+  }
   if (typeof prospect.contactId === 'string' && prospect.contactId.trim()) {
     clean.contactId = prospect.contactId.trim().slice(0, 128);
   }
@@ -858,8 +901,8 @@ export function diagnoseProspectWriteForRules(params: {
     reasons.push(`Champ primaryEntityId invalide : « ${String(payload.primaryEntityId)} ».`);
   }
   const stringBounds: Array<[string, number, number]> = [
-    ['firstName', 1, 100],
-    ['lastName', 1, 100],
+    ['firstName', 0, 100],
+    ['lastName', 0, 100],
     ['companyName', 0, 160],
     ['email', 0, 200],
     ['phone', 0, 40],

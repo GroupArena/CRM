@@ -27,7 +27,6 @@ export function DealFormModal({
 }: DealFormModalProps) {
   const {
     authorizedEntities,
-    selectedEntityId,
     scopedProspects,
     contacts,
     companies,
@@ -41,11 +40,7 @@ export function DealFormModal({
   } = useCrm();
   const { user } = useAuth();
 
-  const resolvedEntity =
-    defaultEntityId ||
-    (selectedEntityId !== 'all' ? selectedEntityId : authorizedEntities[0]?.id ?? '');
-
-  const [entityId, setEntityId] = useState(resolvedEntity);
+  const [entityId, setEntityId] = useState(defaultEntityId ?? '');
   const [contactId, setContactId] = useState(defaultContactId ?? '');
   const [companyId, setCompanyId] = useState(defaultCompanyId ?? '');
   const [prospectId, setProspectId] = useState(defaultProspectId ?? '');
@@ -54,26 +49,29 @@ export function DealFormModal({
   const [productId, setProductId] = useState('');
   const [pipelineId, setPipelineId] = useState('');
   const [stageId, setStageId] = useState('');
-  const [amount, setAmount] = useState('1500000');
-  const [currency, setCurrency] = useState(settings.defaultCurrency || 'MGA');
-  const [probability, setProbability] = useState('25');
+  const [amount, setAmount] = useState('');
+  const [currency, setCurrency] = useState('');
+  const [probability, setProbability] = useState('');
   const [expectedCloseDate, setExpectedCloseDate] = useState('');
-  const [ownerUid, setOwnerUid] = useState(user?.uid ?? '');
-  const [lostReason, setLostReason] = useState<LostReason>('Prix');
+  const [ownerUid, setOwnerUid] = useState('');
+  const [lostReason, setLostReason] = useState<LostReason | ''>('');
   const [lostComment, setLostComment] = useState('');
   const [notes, setNotes] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const entityPipelines = pipelines.filter((p) => p.entityId === entityId);
-  const activePipelineId =
-    pipelineId && entityPipelines.some((p) => p.id === pipelineId)
+  const entityPipelines = entityId ? pipelines.filter((p) => p.entityId === entityId) : [];
+  const activePipelineId = entityId
+    ? pipelineId && entityPipelines.some((p) => p.id === pipelineId)
       ? pipelineId
-      : entityPipelines[0]?.id ?? `pipeline-${entityId}`;
+      : entityPipelines[0]?.id ?? `pipeline-${entityId}`
+    : '';
 
-  const pipelineStages = [...stages]
-    .filter((s) => s.pipelineId === activePipelineId)
-    .sort((a, b) => a.order - b.order);
+  const pipelineStages = activePipelineId
+    ? [...stages]
+        .filter((s) => s.pipelineId === activePipelineId)
+        .sort((a, b) => a.order - b.order)
+    : [];
 
   const selectedStage = stages.find((s) => s.id === stageId);
   const isLostStage = selectedStage?.outcomeType === 'lost';
@@ -82,7 +80,7 @@ export function DealFormModal({
     (p) =>
       p.active &&
       (!isDiscountProduct(p) || p.id === productId) &&
-      (p.entityIds.length === 0 || p.entityIds.includes(entityId))
+      (!entityId || p.entityIds.length === 0 || p.entityIds.includes(entityId))
   );
 
   useEffect(() => {
@@ -103,37 +101,31 @@ export function DealFormModal({
       setProbability(String(initialDeal.probability));
       setExpectedCloseDate(initialDeal.expectedCloseDate);
       setOwnerUid(initialDeal.ownerUid);
-      setLostReason(initialDeal.lostReason ?? 'Prix');
+      setLostReason(initialDeal.lostReason ?? '');
       setLostComment(initialDeal.lostComment ?? '');
       setNotes(initialDeal.notes);
     } else {
-      const targetProspect = scopedProspects.find((p) => p.id === defaultProspectId);
-      const targetContact =
-        contacts.find((c) => c.id === (defaultContactId || targetProspect?.contactId)) ?? contacts[0];
-      const nextEntity =
-        defaultEntityId || targetProspect?.primaryEntityId || resolvedEntity;
-      const pipe = pipelines.find((p) => p.entityId === nextEntity) ?? pipelines[0];
-      const firstStage = [...stages]
-        .filter((s) => s.pipelineId === pipe?.id)
-        .sort((a, b) => a.order - b.order)[0];
+      const targetProspect = defaultProspectId
+        ? scopedProspects.find((p) => p.id === defaultProspectId)
+        : undefined;
+      const nextEntity = defaultEntityId ?? '';
+      const pipe = nextEntity ? pipelines.find((p) => p.entityId === nextEntity) : undefined;
 
       setEntityId(nextEntity);
-      setContactId(defaultContactId || targetProspect?.contactId || targetContact?.id || '');
-      setCompanyId(defaultCompanyId || targetProspect?.companyId || targetContact?.companyId || '');
-      setProspectId(defaultProspectId || targetProspect?.id || '');
+      setContactId(defaultContactId ?? targetProspect?.contactId ?? '');
+      setCompanyId(defaultCompanyId ?? targetProspect?.companyId ?? '');
+      setProspectId(defaultProspectId ?? '');
       setName('');
       setServiceConcerned('');
       setProductId('');
       setPipelineId(pipe?.id ?? '');
-      setStageId(firstStage?.id ?? '');
-      setAmount(String(targetProspect?.estimatedValue || 1500000));
-      setCurrency(settings.defaultCurrency || 'MGA');
-      setProbability(String(firstStage?.probability ?? 10));
-      setExpectedCloseDate(
-        new Date(Date.now() + 21 * 86400000).toISOString().slice(0, 10)
-      );
-      setOwnerUid(user?.uid ?? '');
-      setLostReason('Prix');
+      setStageId('');
+      setAmount('');
+      setCurrency('');
+      setProbability('');
+      setExpectedCloseDate('');
+      setOwnerUid('');
+      setLostReason('');
       setLostComment('');
       setNotes('');
     }
@@ -144,12 +136,8 @@ export function DealFormModal({
     defaultProspectId,
     defaultContactId,
     defaultCompanyId,
-    resolvedEntity,
     scopedProspects,
-    contacts,
     pipelines,
-    stages,
-    user?.uid,
     settings.defaultCurrency,
   ]);
 
@@ -163,8 +151,9 @@ export function DealFormModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const numAmount = Number(amount);
-    const resolvedStageId = stageId || pipelineStages[0]?.id || '';
+    const numAmount = amount.trim() === '' ? Number.NaN : Number(amount);
+    const numProbability = probability.trim() === '' ? Number.NaN : Number(probability);
+    const resolvedStageId = stageId;
     const chosenStage = stages.find((s) => s.id === resolvedStageId);
     const status = chosenStage?.outcomeType ?? 'open';
 
@@ -181,6 +170,22 @@ export function DealFormModal({
     });
     if (validationError) {
       setErrorMsg(validationError);
+      return;
+    }
+    if (Number.isNaN(numAmount) || numAmount < 0) {
+      setErrorMsg('Le montant est obligatoire et doit être positif.');
+      return;
+    }
+    if (!currency) {
+      setErrorMsg('La devise est obligatoire.');
+      return;
+    }
+    if (Number.isNaN(numProbability) || numProbability < 0 || numProbability > 100) {
+      setErrorMsg('La probabilité doit être comprise entre 0 et 100 %.');
+      return;
+    }
+    if (!ownerUid) {
+      setErrorMsg('Le responsable est obligatoire.');
       return;
     }
 
@@ -200,11 +205,11 @@ export function DealFormModal({
         stageId: resolvedStageId,
         amount: numAmount,
         currency,
-        probability: Number(probability) || 0,
+        probability: numProbability,
         expectedCloseDate,
-        ownerUid: ownerUid || user?.uid || 'system',
+        ownerUid,
         status,
-        lostReason: status === 'lost' ? lostReason : undefined,
+        lostReason: status === 'lost' ? (lostReason as LostReason) : undefined,
         lostComment: status === 'lost' ? lostComment.trim() : undefined,
         notes: notes.trim(),
       };
@@ -270,20 +275,14 @@ export function DealFormModal({
               onChange={(e) => {
                 const eid = e.target.value;
                 setEntityId(eid);
-                const pipe = pipelines.find((p) => p.entityId === eid);
-                if (pipe) {
-                  setPipelineId(pipe.id);
-                  const first = [...stages]
-                    .filter((s) => s.pipelineId === pipe.id)
-                    .sort((a, b) => a.order - b.order)[0];
-                  if (first) {
-                    setStageId(first.id);
-                    setProbability(String(first.probability));
-                  }
-                }
+                const pipe = eid ? pipelines.find((p) => p.entityId === eid) : undefined;
+                setPipelineId(pipe?.id ?? '');
+                setStageId('');
+                setProbability('');
               }}
               className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm"
             >
+              <option value="">Sélectionner une entité</option>
               {authorizedEntities.map((e) => (
                 <option key={e.id} value={e.id}>
                   {e.name}
@@ -324,7 +323,7 @@ export function DealFormModal({
               onChange={(e) => setCompanyId(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm"
             >
-              <option value="">Aucune / Particulier</option>
+              <option value="">Sélectionner une entreprise</option>
               {companies.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.legalName}
@@ -354,7 +353,7 @@ export function DealFormModal({
               }}
               className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm"
             >
-              <option value="">Prestation personnalisée</option>
+              <option value="">Sélectionner un produit / service</option>
               {entityProducts.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} ({formatCurrency(p.price, p.currency)})
@@ -388,6 +387,7 @@ export function DealFormModal({
               onChange={(e) => handleStageChange(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm"
             >
+              <option value="">Sélectionner une étape</option>
               {pipelineStages.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} ({s.probability}%)
@@ -405,13 +405,14 @@ export function DealFormModal({
               min="0"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
+              placeholder="Ex : 1500000"
               className="w-full h-9 rounded-lg border border-slate-200 px-3 text-sm tabular-nums"
               required
             />
           </div>
           <div>
             <label htmlFor="deal-currency" className="block text-xs font-medium text-slate-700 mb-1">
-              Devise
+              Devise *
             </label>
             <select
               id="deal-currency"
@@ -419,6 +420,7 @@ export function DealFormModal({
               onChange={(e) => setCurrency(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm"
             >
+              <option value="">Sélectionner une devise</option>
               {SUPPORTED_CURRENCIES.map((c) => (
                 <option key={c.code} value={c.code}>
                   {c.label}
@@ -455,9 +457,10 @@ export function DealFormModal({
                 <select
                   id="deal-lost-reason"
                   value={lostReason}
-                  onChange={(e) => setLostReason(e.target.value as LostReason)}
+                  onChange={(e) => setLostReason(e.target.value as LostReason | '')}
                   className="w-full h-9 rounded-lg border border-red-200 bg-white px-3 text-sm"
                 >
+                  <option value="">Sélectionner un motif</option>
                   {LOST_REASONS.map((r) => (
                     <option key={r} value={r}>
                       {r}
@@ -497,7 +500,7 @@ export function DealFormModal({
           </div>
           <div>
             <label htmlFor="deal-owner" className="block text-xs font-medium text-slate-700 mb-1">
-              Responsable
+              Responsable *
             </label>
             <select
               id="deal-owner"
@@ -505,6 +508,7 @@ export function DealFormModal({
               onChange={(e) => setOwnerUid(e.target.value)}
               className="w-full h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm"
             >
+              <option value="">Sélectionner un responsable</option>
               {users.length > 0 ? (
                 users.map((u) => (
                   <option key={u.uid} value={u.uid}>

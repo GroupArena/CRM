@@ -209,8 +209,8 @@
         "sharedEntityIds": { "type": "array" },
         "contactId": { "type": "string", "maxLength": 128 },
         "companyId": { "type": "string", "maxLength": 128 },
-        "firstName": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "lastName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "firstName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "lastName": { "type": "string", "minLength": 0, "maxLength": 100 },
         "companyName": { "type": "string", "maxLength": 160 },
         "email": { "type": "string", "maxLength": 200 },
         "phone": { "type": "string", "maxLength": 40 },
@@ -238,7 +238,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "primaryEntityId", "firstName", "lastName", "status", "ownerUid", "priority", "createdAt", "updatedAt"]
+      "required": ["id", "primaryEntityId", "status", "ownerUid", "priority", "createdAt", "updatedAt"]
     },
     "Action": {
       "title": "Action",

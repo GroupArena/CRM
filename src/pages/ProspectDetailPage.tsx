@@ -28,6 +28,7 @@ import {
   formatCurrency,
   formatDateFr,
   formatDateTimeFr,
+  getProspectDisplayName,
 } from '../utils/crmLogic';
 import { formatInlineAddress } from '../utils/billingLogic';
 
@@ -130,7 +131,7 @@ export function ProspectDetailPage() {
           <div>
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="font-display text-2xl font-bold text-slate-900">
-                {prospect.firstName} {prospect.lastName}
+                {getProspectDisplayName(prospect)}
               </h1>
               <ProspectStatusBadge status={prospect.status} />
               <PriorityText priority={prospect.priority} />
@@ -231,7 +232,7 @@ export function ProspectDetailPage() {
               </div>
               <div>
                 <dt className="text-xs text-slate-500 flex items-center gap-1.5">
-                  <Phone className="h-3.5 w-3.5" /> Téléphone / Mobile
+                  <Phone className="h-3.5 w-3.5" /> Téléphone / WhatsApp
                 </dt>
                 <dd className="mt-1 font-medium font-sans tabular-nums text-slate-900">
                   {prospect.phone || '—'} {prospect.mobile ? ` / ${prospect.mobile}` : ''}
