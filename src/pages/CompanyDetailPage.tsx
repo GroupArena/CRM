@@ -17,6 +17,7 @@ import type { Payment } from '../types';
 import { formatCurrency, formatDateFr } from '../utils/crmLogic';
 import {
   canEditPayments,
+  compareDocumentNumbersDesc,
   formatInlineAddress,
   formatNif,
   formatRcsDisplay,
@@ -60,8 +61,26 @@ export function CompanyDetailPage() {
 
   const affiliatedContacts = contacts.filter((c) => c.companyId === company.id);
   const companyDeals = deals.filter((d) => d.companyId === company.id);
-  const companyQuotes = quotes.filter((q) => q.companyId === company.id);
-  const companyInvoices = invoices.filter((i) => i.companyId === company.id);
+  const companyQuotes = quotes
+    .filter((q) => q.companyId === company.id)
+    .sort((a, b) =>
+      compareDocumentNumbersDesc(
+        a.quoteNumber,
+        b.quoteNumber,
+        a.issueDate || a.createdAt,
+        b.issueDate || b.createdAt
+      )
+    );
+  const companyInvoices = invoices
+    .filter((i) => i.companyId === company.id)
+    .sort((a, b) =>
+      compareDocumentNumbersDesc(
+        a.invoiceNumber,
+        b.invoiceNumber,
+        a.issueDate || a.createdAt,
+        b.issueDate || b.createdAt
+      )
+    );
   const companyInvoiceIds = new Set(companyInvoices.map((i) => i.id));
   const companyPayments = payments.filter((p) => companyInvoiceIds.has(p.invoiceId));
 

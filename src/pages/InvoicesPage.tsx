@@ -34,6 +34,7 @@ import {
   canDeleteInvoices,
   canSendInvoiceToClient,
   canValidateInvoices,
+  compareDocumentNumbersDesc,
   formatCompanyRecipientName,
   formatNif,
   formatRcsDisplay,
@@ -128,7 +129,14 @@ export function InvoicesPage() {
         }
         return true;
       })
-      .sort((a, b) => (b.issueDate || b.createdAt).localeCompare(a.issueDate || a.createdAt));
+      .sort((a, b) =>
+        compareDocumentNumbersDesc(
+          a.invoiceNumber,
+          b.invoiceNumber,
+          a.issueDate || a.createdAt,
+          b.issueDate || b.createdAt
+        )
+      );
   }, [
     scopedInvoices,
     entityFilter,

@@ -3074,3 +3074,22 @@ export function buildInvoiceWriteDiagnosticFingerprint(params: {
   }
   return parts.join(' | ');
 }
+
+export function compareDocumentNumbersDesc(
+  numberA?: string | null,
+  numberB?: string | null,
+  fallbackDateA?: string | null,
+  fallbackDateB?: string | null
+): number {
+  const cleanA = (numberA ?? '').trim();
+  const cleanB = (numberB ?? '').trim();
+  if (cleanA || cleanB) {
+    const byNumber = cleanB.localeCompare(cleanA, 'fr', {
+      numeric: true,
+      sensitivity: 'base',
+    });
+    if (byNumber !== 0) return byNumber;
+  }
+  return (fallbackDateB ?? '').localeCompare(fallbackDateA ?? '');
+}
+

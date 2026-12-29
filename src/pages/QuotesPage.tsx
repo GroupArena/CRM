@@ -22,7 +22,11 @@ import { QuoteDocumentModal } from '../components/crm/QuoteDocumentModal';
 import { AccountingReportModal } from '../components/crm/AccountingReportModal';
 import { ConfirmDeleteDocumentModal } from '../components/crm/ConfirmDeleteDocumentModal';
 import { formatCurrency, formatDateFr } from '../utils/crmLogic';
-import { canDeleteQuotes, formatCompanyRecipientName } from '../utils/billingLogic';
+import {
+  canDeleteQuotes,
+  compareDocumentNumbersDesc,
+  formatCompanyRecipientName,
+} from '../utils/billingLogic';
 import { exportQuotePdf } from '../utils/pdfExport';
 
 export function QuotesPage() {
@@ -91,7 +95,14 @@ export function QuotesPage() {
         }
         return true;
       })
-      .sort((a, b) => (b.issueDate || b.createdAt).localeCompare(a.issueDate || a.createdAt));
+      .sort((a, b) =>
+        compareDocumentNumbersDesc(
+          a.quoteNumber,
+          b.quoteNumber,
+          a.issueDate || a.createdAt,
+          b.issueDate || b.createdAt
+        )
+      );
   }, [scopedQuotes, entityFilter, statusFilter, globalSearch, contacts, companies]);
 
   const totalQuoted = useMemo(

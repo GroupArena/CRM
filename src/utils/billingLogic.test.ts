@@ -14,6 +14,7 @@ import {
   canDeleteInvoices,
   canDeleteQuotes,
   canEditPayments,
+  compareDocumentNumbersDesc,
   computeDocumentTotals,
   computeFinanceKpis,
   computeInvoiceTotals,
@@ -2182,6 +2183,49 @@ test('Editing a payment recalculates invoice paidAmount, remainingAmount, and st
   assert.equal(fullInv.paidAmount, 1000000);
   assert.equal(fullInv.remainingAmount, 0);
   assert.equal(fullInv.status, 'Payée');
+});
+
+test('compareDocumentNumbersDesc sorts invoices and quotes strictly descending by number', () => {
+  const sample = [
+    'FAC-ABC-2026-0012',
+    'FAC-ABC-2026-0005',
+    'FAC-ABC-2026-0006',
+    'FAC-ABC-2026-0008',
+    'FAC-ABC-2026-0009',
+    'FAC-ABC-2026-0010',
+    'FAC-ABC-2026-0011',
+  ];
+  assert.deepEqual([...sample].sort(compareDocumentNumbersDesc), [
+    'FAC-ABC-2026-0012',
+    'FAC-ABC-2026-0011',
+    'FAC-ABC-2026-0010',
+    'FAC-ABC-2026-0009',
+    'FAC-ABC-2026-0008',
+    'FAC-ABC-2026-0006',
+    'FAC-ABC-2026-0005',
+  ]);
+
+  const mixed = [
+    'DEV-ABC-2026-999',
+    'DEV-ABC-2026-1000',
+    'DEV-ABC-2027-0001',
+    'DEV-ABC-2026-0002',
+  ];
+  assert.deepEqual([...mixed].sort(compareDocumentNumbersDesc), [
+    'DEV-ABC-2027-0001',
+    'DEV-ABC-2026-1000',
+    'DEV-ABC-2026-999',
+    'DEV-ABC-2026-0002',
+  ]);
+
+  assert.ok(
+    compareDocumentNumbersDesc(
+      'FAC-ABC-2026-0001',
+      'FAC-ABC-2026-0001',
+      '2026-12-01',
+      '2026-12-10'
+    ) > 0
+  );
 });
 
 
